@@ -44,7 +44,12 @@ class MainActivity : AppCompatActivity() {
     private var logListener: ((LogEntry) -> Unit)? = null
 
     private val uiHandler = Handler(Looper.getMainLooper())
-    private val mirrorStateListener: (Boolean) -> Unit = { applyMirrorOrientationLock() }
+    private val mirrorStateListener: (Boolean) -> Unit = {
+        runOnUiThread {
+            applyMirrorOrientationLock()
+            updateKeepScreenOn()
+        }
+    }
 
     private val languageCodes = listOf("tr", "en", "el", "es", "it", "fr")
     private val languageNames = listOf("Türkçe", "English", "Ελληνικά", "Español", "Italiano", "Français")
@@ -59,8 +64,8 @@ class MainActivity : AppCompatActivity() {
         DebugLogger.setContext(this)
         super.onCreate(savedInstanceState)
         
-        // Ekranın kapanmasını engelle (Keep screen on)
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Ekranın kapanmasını engelle (Android Auto aktifken telefon ekranı açık kalmasın)
+        updateKeepScreenOn()
         
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -127,6 +132,15 @@ class MainActivity : AppCompatActivity() {
         syncStreamingStateWithService()
         MirrorService.addStateListener(mirrorStateListener)
         applyMirrorOrientationLock()
+        updateKeepScreenOn()
+    }
+
+    private fun updateKeepScreenOn() {
+        if (MapStateHolder.isCarSessionActive && !MirrorService.isMirroringActive) {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     private fun applyMirrorOrientationLock() {

@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
+import android.location.Location
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -40,11 +41,13 @@ import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.IMyLocationConsumer
+import org.osmdroid.views.overlay.mylocation.IMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.io.File
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.atan
@@ -79,7 +82,53 @@ class CarMapPresentation(
     private var lastSunLocation: GeoPoint? = null
     private var cachedSunTimesText = "🌅 --:--  🌇 --:--"
 
+    private class StateHolderLocationProvider : IMyLocationProvider {
+        private var consumer: IMyLocationConsumer? = null
+        private var lastLoc: Location? = null
+
+        override fun startLocationProvider(myLocationConsumer: IMyLocationConsumer?): Boolean {
+            consumer = myLocationConsumer
+            lastLoc?.let { myLocationConsumer?.onLocationChanged(it, this) }
+            return true
+        }
+
+        override fun stopLocationProvider() {
+            consumer = null
+        }
+
+        override fun getLastKnownLocation(): Location? = lastLoc
+
+        override fun destroy() {
+            consumer = null
+            lastLoc = null
+        }
+
+        fun pushLocation(geoPoint: GeoPoint, bearing: Float, speedKmH: Int, altitude: Double) {
+            val loc = Location("kove_state").apply {
+                latitude = geoPoint.latitude
+                longitude = geoPoint.longitude
+                speed = speedKmH / 3.6f
+                this.altitude = altitude
+                time = System.currentTimeMillis()
+                if (bearing > 0f) {
+                    this.bearing = bearing
+                }
+            }
+            lastLoc = loc
+            consumer?.onLocationChanged(loc, this)
+        }
+    }
+
     private var myLocationOverlay: MyLocationNewOverlay? = null
+    private var stateLocationProvider: StateHolderLocationProvider? = null
+    private var cachedOverlayScale: Float = 2.0f
+    private var lastDrawnLocation: GeoPoint? = null
+    private var lastAppliedBearing: Float = Float.NaN
+    private var lastHudSpeed: Int = Int.MIN_VALUE
+    private var lastHudBearingDeg: Int = Int.MIN_VALUE
+    private var lastHudAltMeters: Int = Int.MIN_VALUE
+    private var lastPolylineTrimMs: Long = 0L
+    private var lastPolylineTrimLoc: GeoPoint? = null
     private var isFollowing = true
     private var hasManualCarPan = false
     private var lastVisibleArea: Rect? = null
@@ -198,6 +247,7 @@ class CarMapPresentation(
         tvAltitudeValue = findViewById(R.id.tvCarAltitudeValue)
         tvSunTimesValue = findViewById(R.id.tvCarSunTimesValue)
 
+        cachedOverlayScale = computeCarOverlayScale()
         setupMap()
         mapView.onResume()
         syncStateFromHolder()
@@ -231,7 +281,8 @@ class CarMapPresentation(
         val themeMode = prefs.getInt("map_theme_mode", MapThemeHelper.THEME_AUTO)
         MapThemeHelper.applyTheme(context, mapView, themeMode)
 
-        val provider = GpsMyLocationProvider(context)
+        val provider = StateHolderLocationProvider()
+        stateLocationProvider = provider
         val shape = prefs.getInt("map_cursor_shape", LocationCursorHelper.SHAPE_NAV_ARROW)
         val color = prefs.getInt("map_cursor_color", LocationCursorHelper.COLOR_PRESETS[0])
         val overlayScale = getCarOverlayScale()
@@ -250,13 +301,15 @@ class CarMapPresentation(
         mapView.overlays.add(myLocationOverlay)
     }
 
-    private fun getCarOverlayScale(): Float {
+    private fun computeCarOverlayScale(): Float {
         val rawDensity = context.resources.displayMetrics.density.coerceAtLeast(0.5f)
         val userScale = context.getSharedPreferences("kove_map_prefs", Context.MODE_PRIVATE)
             .getFloat("map_tiles_scale_factor", 1.0f)
         val targetDensity = 2.6f * userScale
         return (targetDensity / rawDensity).coerceIn(1.6f, 3.8f)
     }
+
+    private fun getCarOverlayScale(): Float = cachedOverlayScale
 
     private fun resolve2dLayer(layer: Int): Int {
         if (layer != 7) return layer
@@ -339,6 +392,14 @@ class CarMapPresentation(
             mapView.controller.setZoom(MapStateHolder.currentZoom.coerceIn(3.0, 20.0))
             mapView.controller.setCenter(center)
         }
+        MapStateHolder.lastLocation?.let { loc ->
+            stateLocationProvider?.pushLocation(
+                loc,
+                MapStateHolder.lastBearing,
+                MapStateHolder.lastSpeedKmH,
+                MapStateHolder.lastAltitude
+            )
+        }
         updateTelemetryHud(
             location = center,
             bearing = MapStateHolder.lastBearing,
@@ -370,6 +431,8 @@ class CarMapPresentation(
             if (!::mapView.isInitialized) return@post
             isFollowing = true
             hasManualCarPan = false
+            lastDrawnLocation = null
+            lastAppliedBearing = Float.NaN
             scrollAccumX = 0f
             scrollAccumY = 0f
             mapView.controller.stopAnimation(false)
@@ -600,24 +663,47 @@ class CarMapPresentation(
         }
     }
 
+    private fun angularDiffDegrees(a: Float, b: Float): Float {
+        return abs(((a - b + 540f) % 360f) - 180f)
+    }
+
     override fun onLocationUpdated(location: GeoPoint, bearing: Float, speedKmH: Int, altitude: Double) {
         mainHandler.post {
             if (!::mapView.isInitialized) return@post
             updateTelemetryHud(location, bearing, speedKmH, altitude)
 
+            val distMoved = lastDrawnLocation?.distanceToAsDouble(location) ?: Double.MAX_VALUE
+            val movedEnough = distMoved >= 2.5
+            val shouldRotate = bearing > 0f && (speedKmH > 3 || (MapStateHolder.isNavigating && speedKmH > 1))
+            val bearingChanged = shouldRotate &&
+                (lastAppliedBearing.isNaN() || angularDiffDegrees(bearing, lastAppliedBearing) >= 4f)
+
+            if (!movedEnough && !bearingChanged) return@post
+
+            lastDrawnLocation = location
+            stateLocationProvider?.pushLocation(location, bearing, speedKmH, altitude)
+
             if (isFollowing) {
                 mapView.setExpectedCenter(location)
-                if (bearing > 0f && (speedKmH > 2 || MapStateHolder.isNavigating)) {
+                if (bearingChanged) {
                     mapView.mapOrientation = -bearing
+                    lastAppliedBearing = bearing
                 }
-                mapView.invalidate()
             }
 
             if (MapStateHolder.isNavigating) {
                 MapStateHolder.activeNavigationRoute?.let { route ->
-                    trimNavigationPolyline(location, route)
+                    val now = System.currentTimeMillis()
+                    val trimDist = lastPolylineTrimLoc?.distanceToAsDouble(location) ?: Double.MAX_VALUE
+                    if (now - lastPolylineTrimMs >= 3000L || trimDist >= 15.0) {
+                        lastPolylineTrimMs = now
+                        lastPolylineTrimLoc = location
+                        trimNavigationPolyline(location, route, invalidateMap = false)
+                    }
                 }
             }
+
+            mapView.invalidate()
         }
     }
 
@@ -692,7 +778,8 @@ class CarMapPresentation(
 
     private fun trimNavigationPolyline(
         currentLocation: GeoPoint,
-        route: NavigationHelper.NavigationRoute
+        route: NavigationHelper.NavigationRoute,
+        invalidateMap: Boolean = true
     ) {
         val pts = route.geometryPoints
         if (pts.size < 2) return
@@ -727,7 +814,9 @@ class CarMapPresentation(
             remainingPoints.add(pts[i])
         }
         navigationPolyline?.setPoints(remainingPoints)
-        mapView.invalidate()
+        if (invalidateMap) {
+            mapView.invalidate()
+        }
     }
 
     private fun updateTelemetryHud(
@@ -736,16 +825,27 @@ class CarMapPresentation(
         speedKmH: Int,
         altitude: Double
     ) {
-        tvSpeedValue.text = speedKmH.toString()
+        if (speedKmH != lastHudSpeed) {
+            lastHudSpeed = speedKmH
+            tvSpeedValue.text = speedKmH.toString()
+        }
 
         val normalizedBearing = ((bearing % 360f) + 360f) % 360f
-        val dir = getCompassDirection(normalizedBearing.toInt())
-        tvCompassValue.text = "🧭 $dir ${normalizedBearing.toInt()}°"
+        val bearingDeg = normalizedBearing.toInt()
+        if (bearingDeg != lastHudBearingDeg) {
+            lastHudBearingDeg = bearingDeg
+            val dir = getCompassDirection(bearingDeg)
+            tvCompassValue.text = "🧭 $dir $bearingDeg°"
+        }
 
-        tvAltitudeValue.text = if (altitude != 0.0) {
-            "⛰️ ${altitude.toInt()} m"
-        } else {
-            "⛰️ -- m"
+        val altInt = if (altitude != 0.0) altitude.toInt() else Int.MIN_VALUE + 1
+        if (altInt != lastHudAltMeters) {
+            lastHudAltMeters = altInt
+            tvAltitudeValue.text = if (altitude != 0.0) {
+                "⛰️ $altInt m"
+            } else {
+                "⛰️ -- m"
+            }
         }
 
         val sunLoc = location ?: MapStateHolder.currentCenter
@@ -762,7 +862,9 @@ class CarMapPresentation(
                 lastSunLocation = GeoPoint(sunLoc.latitude, sunLoc.longitude)
             }
         }
-        tvSunTimesValue.text = cachedSunTimesText
+        if (tvSunTimesValue.text?.toString() != cachedSunTimesText) {
+            tvSunTimesValue.text = cachedSunTimesText
+        }
     }
 
     private fun getCompassDirection(bearing: Int): String {
@@ -840,6 +942,8 @@ class CarMapPresentation(
         try {
             myLocationOverlay?.disableMyLocation()
             myLocationOverlay?.disableFollowLocation()
+            stateLocationProvider?.destroy()
+            stateLocationProvider = null
         } catch (_: Exception) {}
         try {
             if (::mapView.isInitialized) {

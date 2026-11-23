@@ -25,6 +25,7 @@ object MapStateHolder {
     )
 
     @Volatile var isMapOpen: Boolean = false
+    @Volatile var isMapForeground: Boolean = false
     @Volatile var isCarSessionActive: Boolean = false
     @Volatile var isNavigating: Boolean = false
     @Volatile var showRouteWeather: Boolean = true

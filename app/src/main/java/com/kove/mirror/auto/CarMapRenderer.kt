@@ -33,20 +33,44 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
     private var locationManager: LocationManager? = null
     private var lastVisibleArea: Rect? = null
     private var isStarted = false
+    private var isSurfaceActive = false
+    private var isSessionForeground = false
+    private var isLocationRunning = false
 
     fun start() {
         if (isStarted) return
         isStarted = true
         carContext.getCarService(AppManager::class.java).setSurfaceCallback(this)
-        startLocationUpdates()
+        refreshLocationTracking()
     }
 
     fun stop() {
         if (!isStarted) return
         isStarted = false
+        isSurfaceActive = false
+        isSessionForeground = false
         stopLocationUpdates()
         mainHandler.post {
             releaseDisplayAndPresentation()
+        }
+    }
+
+    fun onSessionStart() {
+        isSessionForeground = true
+        refreshLocationTracking()
+    }
+
+    fun onSessionStop() {
+        isSessionForeground = false
+        refreshLocationTracking()
+    }
+
+    fun refreshLocationTracking() {
+        val shouldTrack = isStarted && (isSurfaceActive || isSessionForeground || MapStateHolder.isNavigating)
+        if (shouldTrack && !isLocationRunning) {
+            startLocationUpdates()
+        } else if (!shouldTrack && isLocationRunning) {
+            stopLocationUpdates()
         }
     }
 
@@ -77,6 +101,9 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
         val width = surfaceContainer.width
         val height = surfaceContainer.height
         if (width <= 0 || height <= 0) return
+
+        isSurfaceActive = true
+        refreshLocationTracking()
 
         val dpi = surfaceContainer.dpi.coerceAtLeast(120)
         DebugLogger.info("🚗 [Android Auto] onSurfaceAvailable: ${width}x${height} @ ${dpi}dpi")
@@ -119,6 +146,8 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
         DebugLogger.info("🚗 [Android Auto] onSurfaceDestroyed")
+        isSurfaceActive = false
+        refreshLocationTracking()
         mainHandler.post {
             releaseDisplayAndPresentation()
         }
@@ -148,6 +177,8 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
 
     @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
+        if (isLocationRunning) return
+
         val hasFine = ContextCompat.checkSelfPermission(
             carContext,
             Manifest.permission.ACCESS_FINE_LOCATION
@@ -169,20 +200,21 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    1000L,
-                    2f,
+                    1500L,
+                    3f,
                     this,
                     Looper.getMainLooper()
                 )
-            }
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                isLocationRunning = true
+            } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    3000L,
-                    10f,
+                    10000L,
+                    25f,
                     this,
                     Looper.getMainLooper()
                 )
+                isLocationRunning = true
             }
 
             if (MapStateHolder.lastLocation == null) {
@@ -200,6 +232,7 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
             locationManager?.removeUpdates(this)
         } catch (_: Exception) {}
         locationManager = null
+        isLocationRunning = false
     }
 
     override fun onLocationChanged(location: Location) {

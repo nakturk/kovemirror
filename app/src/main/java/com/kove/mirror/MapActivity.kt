@@ -99,6 +99,8 @@ class MapActivity : AppCompatActivity() {
     private var follow3d = false
     private var locationOverlay: MyLocationNewOverlay? = null
     private var isGpsEnabled = false
+    private var pausedGpsWhileBackgrounded = false
+    private var isMap3dResumed = false
     private var currentLayer = LAYER_MAPS
     private var currentBaseLayer = LAYER_MAPS
     private var layerBefore3d = LAYER_MAPS
@@ -361,8 +363,8 @@ class MapActivity : AppCompatActivity() {
         setContentView(R.layout.activity_map)
         updateRightControlsOrientation()
 
-        // Keep screen on
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Keep screen on (allow phone screen to turn off while Android Auto is active)
+        updateKeepScreenOn()
 
         mapView = findViewById(R.id.mapView)
         mapView3d = findViewById(R.id.mapView3D)
@@ -755,6 +757,10 @@ class MapActivity : AppCompatActivity() {
     private fun enter3dMode() {
         mapView.visibility = View.GONE
         mapView3d.visibility = View.VISIBLE
+        if (!isMap3dResumed) {
+            mapView3d.onResume()
+            isMap3dResumed = true
+        }
         update3dCameraPadding()
         update3dDiag()
         if (!is3dStyleLoaded) {
@@ -776,6 +782,10 @@ class MapActivity : AppCompatActivity() {
     }
 
     private fun leave3dMode() {
+        if (isMap3dResumed) {
+            mapView3d.onPause()
+            isMap3dResumed = false
+        }
         mapView3d.visibility = View.GONE
         mapView.visibility = View.VISIBLE
         findViewById<View>(R.id.diag3d).visibility = View.GONE
@@ -4210,7 +4220,20 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    private val mirrorStateListener: (Boolean) -> Unit = { applyMirrorOrientationLock() }
+    private val mirrorStateListener: (Boolean) -> Unit = {
+        runOnUiThread {
+            applyMirrorOrientationLock()
+            updateKeepScreenOn()
+        }
+    }
+
+    private fun updateKeepScreenOn() {
+        if (MapStateHolder.isCarSessionActive && !MirrorService.isMirroringActive) {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     private fun applyMirrorOrientationLock() {
         val target = if (MirrorService.isMirroringActive) {
@@ -4418,6 +4441,7 @@ class MapActivity : AppCompatActivity() {
         updateRightControlsOrientation()
         MirrorService.addStateListener(mirrorStateListener)
         applyMirrorOrientationLock()
+        updateKeepScreenOn()
         showTopBarAndScheduleHide()
         val resumeLoc = locationOverlay?.myLocation
             ?: MapStateHolder.lastLocation
@@ -4429,6 +4453,11 @@ class MapActivity : AppCompatActivity() {
             altitude = MapStateHolder.lastAltitude.takeIf { it != 0.0 }
         )
         MapStateHolder.isMapOpen = true
+        MapStateHolder.isMapForeground = true
+        if (pausedGpsWhileBackgrounded && isGpsEnabled) {
+            locationOverlay?.enableMyLocation()
+            pausedGpsWhileBackgrounded = false
+        }
 
         if (MapStateHolder.isCarSessionActive) {
             val carLayer = MapStateHolder.currentLayer
@@ -4474,7 +4503,10 @@ class MapActivity : AppCompatActivity() {
         }
         MapStateHolder.addListener(externalStateListener)
         mapView.onResume()
-        mapView3d.onResume()
+        if (currentLayer == LAYER_3D && !isMap3dResumed) {
+            mapView3d.onResume()
+            isMap3dResumed = true
+        }
         HandlebarKeyManager.addListener(handlebarKeyListener)
         val filter = android.content.IntentFilter().apply {
             addAction("com.kove.mirror.ACTION_MY_LOCATION")
@@ -4489,6 +4521,7 @@ class MapActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        MapStateHolder.isMapForeground = false
         topBarHideHandler.removeCallbacks(hideTopBarRunnable)
         MirrorService.removeStateListener(mirrorStateListener)
         MapStateHolder.removeListener(externalStateListener)
@@ -4497,8 +4530,16 @@ class MapActivity : AppCompatActivity() {
         if (currentLayer == LAYER_3D) {
             sync3dCameraTo2d()
         }
+        if (isGpsEnabled && !isRecordingTrack && !MirrorService.isMirroringActive) {
+            locationOverlay?.disableMyLocation()
+            locationOverlay?.disableFollowLocation()
+            pausedGpsWhileBackgrounded = true
+        }
         mapView.onPause()
-        mapView3d.onPause()
+        if (isMap3dResumed) {
+            mapView3d.onPause()
+            isMap3dResumed = false
+        }
 
         val center = mapView.mapCenter
         getSharedPreferences("kove_map_prefs", MODE_PRIVATE).edit().apply {

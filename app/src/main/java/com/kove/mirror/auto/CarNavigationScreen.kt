@@ -60,6 +60,48 @@ class CarNavigationScreen(
     private var isNavManagerStarted = false
     private var lastKnownSegmentIndex = 0
     private var lastInvalidateMs = 0L
+    private var cachedNavStatus: ActiveNavStatus? = null
+    private var lastTemplateSignature: String? = null
+    private var lastForcedInvalidateMs = 0L
+
+    private val zoomInIcon by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_zoom_in)).build()
+    }
+    private val zoomOutIcon by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_zoom_out)).build()
+    }
+    private val recenterIcon by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_my_location)).build()
+    }
+    private val routeIcon by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_route)).build()
+    }
+    private val stopIcon by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_stop)).build()
+    }
+    private val layersIcon by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_layers)).build()
+    }
+    private val fuelIconActive by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_fuel))
+            .setTint(CarColor.createCustom(0xFF34D399.toInt(), 0xFF34D399.toInt()))
+            .build()
+    }
+    private val fuelIconInactive by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_fuel))
+            .setTint(CarColor.createCustom(0xFF94A3B8.toInt(), 0xFF94A3B8.toInt()))
+            .build()
+    }
+    private val weatherIconActive by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_weather))
+            .setTint(CarColor.createCustom(0xFF38BDF8.toInt(), 0xFF38BDF8.toInt()))
+            .build()
+    }
+    private val weatherIconInactive by lazy {
+        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_car_weather))
+            .setTint(CarColor.createCustom(0xFF94A3B8.toInt(), 0xFF94A3B8.toInt()))
+            .build()
+    }
 
     init {
         navigationManager.setNavigationManagerCallback(object : NavigationManagerCallback {
@@ -78,6 +120,7 @@ class CarNavigationScreen(
             override fun onStart(owner: LifecycleOwner) {
                 MapStateHolder.addListener(this@CarNavigationScreen)
                 syncNavigationManagerState(MapStateHolder.isNavigating)
+                renderer.refreshLocationTracking()
                 invalidate()
             }
 
@@ -107,7 +150,7 @@ class CarNavigationScreen(
 
         val route = MapStateHolder.activeNavigationRoute
         if (MapStateHolder.isNavigating && route != null && route.geometryPoints.isNotEmpty()) {
-            val status = computeActiveNavStatus(MapStateHolder.lastLocation, route)
+            val status = cachedNavStatus ?: computeActiveNavStatus(MapStateHolder.lastLocation, route)
             if (status != null) {
                 val maneuver = buildManeuver(status.maneuverType)
                 val step = Step.Builder(status.currentStep.instruction.ifBlank { "Devam et" })
@@ -145,16 +188,6 @@ class CarNavigationScreen(
     }
 
     private fun buildMapActionStrip(): ActionStrip {
-        val zoomInIcon = CarIcon.Builder(
-            IconCompat.createWithResource(carContext, R.drawable.ic_car_zoom_in)
-        ).build()
-        val zoomOutIcon = CarIcon.Builder(
-            IconCompat.createWithResource(carContext, R.drawable.ic_car_zoom_out)
-        ).build()
-        val recenterIcon = CarIcon.Builder(
-            IconCompat.createWithResource(carContext, R.drawable.ic_car_my_location)
-        ).build()
-
         return ActionStrip.Builder()
             .addAction(Action.PAN)
             .addAction(
@@ -179,28 +212,8 @@ class CarNavigationScreen(
     }
 
     private fun buildActionStrip(): ActionStrip {
-        val fuelTint = if (MapStateHolder.showRouteFuel) {
-            CarColor.createCustom(0xFF34D399.toInt(), 0xFF34D399.toInt())
-        } else {
-            CarColor.createCustom(0xFF94A3B8.toInt(), 0xFF94A3B8.toInt())
-        }
-        val weatherTint = if (MapStateHolder.showRouteWeather) {
-            CarColor.createCustom(0xFF38BDF8.toInt(), 0xFF38BDF8.toInt())
-        } else {
-            CarColor.createCustom(0xFF94A3B8.toInt(), 0xFF94A3B8.toInt())
-        }
-
-        val fuelIcon = CarIcon.Builder(
-            IconCompat.createWithResource(carContext, R.drawable.ic_car_fuel)
-        ).setTint(fuelTint).build()
-
-        val weatherIcon = CarIcon.Builder(
-            IconCompat.createWithResource(carContext, R.drawable.ic_car_weather)
-        ).setTint(weatherTint).build()
-
-        val routeIcon = CarIcon.Builder(
-            IconCompat.createWithResource(carContext, R.drawable.ic_car_route)
-        ).build()
+        val fuelIcon = if (MapStateHolder.showRouteFuel) fuelIconActive else fuelIconInactive
+        val weatherIcon = if (MapStateHolder.showRouteWeather) weatherIconActive else weatherIconInactive
 
         val stripBuilder = ActionStrip.Builder()
             .addAction(
@@ -261,9 +274,6 @@ class CarNavigationScreen(
             )
 
         if (MapStateHolder.isNavigating) {
-            val stopIcon = CarIcon.Builder(
-                IconCompat.createWithResource(carContext, R.drawable.ic_car_stop)
-            ).build()
             stripBuilder.addAction(
                 Action.Builder()
                     .setIcon(stopIcon)
@@ -273,9 +283,6 @@ class CarNavigationScreen(
                     .build()
             )
         } else {
-            val layersIcon = CarIcon.Builder(
-                IconCompat.createWithResource(carContext, R.drawable.ic_car_layers)
-            ).build()
             stripBuilder.addAction(
                 Action.Builder()
                     .setIcon(layersIcon)
@@ -482,7 +489,11 @@ class CarNavigationScreen(
     ) {
         mainHandler.post {
             lastKnownSegmentIndex = 0
+            cachedNavStatus = null
+            lastTemplateSignature = null
+            lastForcedInvalidateMs = 0L
             syncNavigationManagerState(isNavigating)
+            renderer.refreshLocationTracking()
             invalidate()
         }
     }
@@ -501,24 +512,39 @@ class CarNavigationScreen(
         val route = MapStateHolder.activeNavigationRoute ?: return
 
         val now = System.currentTimeMillis()
-        if (now - lastInvalidateMs < 750L) return
+        if (now - lastInvalidateMs < 1500L) return
         lastInvalidateMs = now
 
         mainHandler.post {
             if (!MapStateHolder.isNavigating) return@post
-            if (!MapStateHolder.isMapOpen) {
-                val status = computeActiveNavStatus(location, route)
-                if (status != null && status.remainingDistanceMeters < 30.0) {
-                    CarToast.makeText(
-                        carContext,
-                        carContext.getString(R.string.nav_arrived),
-                        CarToast.LENGTH_LONG
-                    ).show()
-                    MapStateHolder.stopNavigationFromExternal(carContext)
-                    return@post
-                }
+            val status = computeActiveNavStatus(location, route) ?: return@post
+            cachedNavStatus = status
+
+            if (!MapStateHolder.isMapForeground && status.remainingDistanceMeters < 30.0) {
+                CarToast.makeText(
+                    carContext,
+                    carContext.getString(R.string.nav_arrived),
+                    CarToast.LENGTH_LONG
+                ).show()
+                MapStateHolder.stopNavigationFromExternal(carContext)
+                return@post
             }
-            invalidate()
+
+            val stepDistBucket = if (status.distToStepMeters < 1000.0) {
+                (status.distToStepMeters / 10.0).toInt()
+            } else {
+                (status.distToStepMeters / 100.0).toInt()
+            }
+            val remDistBucket = (status.remainingDistanceMeters / 100.0).toInt()
+            val remTimeBucket = status.remainingDurationSeconds / 30L
+            val sig = "${status.currentStep.instruction}|${status.maneuverType}|$stepDistBucket|$remDistBucket|$remTimeBucket"
+
+            val postNow = System.currentTimeMillis()
+            if (sig != lastTemplateSignature || (postNow - lastForcedInvalidateMs >= 10_000L)) {
+                lastTemplateSignature = sig
+                lastForcedInvalidateMs = postNow
+                invalidate()
+            }
         }
     }
 

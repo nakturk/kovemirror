@@ -27,6 +27,14 @@ class KoveCarSession : Session() {
                 carMapRenderer.start()
             }
 
+            override fun onStart(owner: LifecycleOwner) {
+                carMapRenderer.onSessionStart()
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                carMapRenderer.onSessionStop()
+            }
+
             override fun onDestroy(owner: LifecycleOwner) {
                 DebugLogger.info("🚗 [Android Auto] KoveCarSession onDestroy")
                 carMapRenderer.stop()
