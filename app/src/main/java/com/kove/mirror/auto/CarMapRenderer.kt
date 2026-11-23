@@ -12,6 +12,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
@@ -20,6 +21,7 @@ import androidx.core.content.ContextCompat
 import com.kove.mirror.DebugLogger
 import com.kove.mirror.MapStateHolder
 import org.osmdroid.util.GeoPoint
+import kotlin.math.roundToInt
 
 /**
  * Bridges Android Auto's SurfaceCallback to a VirtualDisplay + CarMapPresentation,
@@ -36,6 +38,9 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
     private var isSurfaceActive = false
     private var isSessionForeground = false
     private var isLocationRunning = false
+    private var lastFixLocation: Location? = null
+    private var lastFixElapsedMs: Long = 0L
+    private var lastGpsFixElapsedMs: Long = 0L
 
     fun start() {
         if (isStarted) return
@@ -195,13 +200,14 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
 
         val lm = carContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         locationManager = lm
+        KoveCarAppService.instance?.startLocationForeground()
 
         try {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    1500L,
-                    3f,
+                    1000L,
+                    0f,
                     this,
                     Looper.getMainLooper()
                 )
@@ -220,7 +226,7 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
             if (MapStateHolder.lastLocation == null) {
                 val lastKnown = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                     ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                lastKnown?.let { publishLocation(it) }
+                lastKnown?.let { publishLocation(it, isInitialLastKnown = true) }
             }
         } catch (e: Exception) {
             DebugLogger.error("❌ [Android Auto] Failed to start location updates: ${e.message}")
@@ -233,16 +239,61 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
         } catch (_: Exception) {}
         locationManager = null
         isLocationRunning = false
+        lastFixLocation = null
+        lastFixElapsedMs = 0L
+        lastGpsFixElapsedMs = 0L
+        KoveCarAppService.instance?.stopLocationForeground()
     }
 
     override fun onLocationChanged(location: Location) {
         publishLocation(location)
     }
 
-    private fun publishLocation(location: Location) {
-        val speedKmH = (location.speed * 3.6f).toInt().coerceAtLeast(0)
-        val bearing = if (location.hasBearing()) location.bearing else 0f
-        val altitude = if (location.hasAltitude()) location.altitude else 0.0
+    private fun publishLocation(location: Location, isInitialLastKnown: Boolean = false) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!isInitialLastKnown && location.provider == LocationManager.GPS_PROVIDER) {
+            lastGpsFixElapsedMs = nowElapsed
+        }
+        if (!isInitialLastKnown &&
+            location.provider != LocationManager.GPS_PROVIDER &&
+            lastGpsFixElapsedMs > 0L &&
+            (nowElapsed - lastGpsFixElapsedMs) < 30_000L
+        ) {
+            return
+        }
+
+        val speedKmH = if (isInitialLastKnown) {
+            0
+        } else if (location.hasSpeed()) {
+            val rawSpeedMs = location.speed
+            if (rawSpeedMs < 0.4f) 0 else (rawSpeedMs * 3.6f).roundToInt().coerceAtLeast(0)
+        } else {
+            val prevLoc = lastFixLocation
+            val dtSec = (nowElapsed - lastFixElapsedMs) / 1000.0
+            if (prevLoc != null && dtSec in 0.5..10.0) {
+                val distM = prevLoc.distanceTo(location)
+                val jitterFloor = if (location.hasAccuracy()) {
+                    (location.accuracy * 0.35f).coerceIn(1.5f, 8f)
+                } else {
+                    2.0f
+                }
+                if (distM < jitterFloor) 0 else ((distM / dtSec) * 3.6).roundToInt().coerceIn(0, 300)
+            } else {
+                0
+            }
+        }
+
+        if (!isInitialLastKnown) {
+            lastFixLocation = location
+            lastFixElapsedMs = nowElapsed
+        }
+
+        val bearing = if (location.hasBearing() && (isInitialLastKnown || speedKmH >= 3 || location.speed > 0.5f)) {
+            location.bearing
+        } else {
+            -1f
+        }
+        val altitude = if (location.hasAltitude()) location.altitude else Double.NaN
         val geoPoint = GeoPoint(location.latitude, location.longitude)
         MapStateHolder.updateLocation(geoPoint, bearing, speedKmH, altitude)
     }

@@ -108,7 +108,9 @@ class CarMapPresentation(
                 latitude = geoPoint.latitude
                 longitude = geoPoint.longitude
                 speed = speedKmH / 3.6f
-                this.altitude = altitude
+                if (!altitude.isNaN()) {
+                    this.altitude = altitude
+                }
                 time = System.currentTimeMillis()
                 if (bearing > 0f) {
                     this.bearing = bearing
@@ -838,10 +840,11 @@ class CarMapPresentation(
             tvCompassValue.text = "🧭 $dir $bearingDeg°"
         }
 
-        val altInt = if (altitude != 0.0) altitude.toInt() else Int.MIN_VALUE + 1
+        val hasAlt = !altitude.isNaN()
+        val altInt = if (hasAlt) altitude.roundToInt() else Int.MIN_VALUE + 1
         if (altInt != lastHudAltMeters) {
             lastHudAltMeters = altInt
-            tvAltitudeValue.text = if (altitude != 0.0) {
+            tvAltitudeValue.text = if (hasAlt) {
                 "⛰️ $altInt m"
             } else {
                 "⛰️ -- m"

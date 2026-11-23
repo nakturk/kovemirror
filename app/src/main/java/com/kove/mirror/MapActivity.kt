@@ -100,6 +100,7 @@ class MapActivity : AppCompatActivity() {
     private var locationOverlay: MyLocationNewOverlay? = null
     private var isGpsEnabled = false
     private var pausedGpsWhileBackgrounded = false
+    private var lastPhoneGpsFixMs = 0L
     private var isMap3dResumed = false
     private var currentLayer = LAYER_MAPS
     private var currentBaseLayer = LAYER_MAPS
@@ -411,7 +412,7 @@ class MapActivity : AppCompatActivity() {
             location = initialCenter,
             bearing = MapStateHolder.lastBearing,
             speedKmH = MapStateHolder.lastSpeedKmH,
-            altitude = MapStateHolder.lastAltitude.takeIf { it != 0.0 }
+            altitude = MapStateHolder.lastAltitude.takeIf { !it.isNaN() }
         )
     }
 
@@ -2499,20 +2500,33 @@ class MapActivity : AppCompatActivity() {
             )
         } else {
             val provider = GpsMyLocationProvider(this)
-            provider.locationUpdateMinTime = 2000
-            provider.locationUpdateMinDistance = 5f
+            provider.locationUpdateMinTime = 1000
+            provider.locationUpdateMinDistance = 0f
 
             locationOverlay = object : MyLocationNewOverlay(provider, mapView) {
                 override fun onLocationChanged(location: android.location.Location?, source: org.osmdroid.views.overlay.mylocation.IMyLocationProvider?) {
                     super.onLocationChanged(location, source)
                     if (location != null) {
+                        val isGpsFix = location.provider == android.location.LocationManager.GPS_PROVIDER
+                        val nowMs = System.currentTimeMillis()
+                        if (isGpsFix) {
+                            lastPhoneGpsFixMs = nowMs
+                        }
+                        if (!isGpsFix && (MapStateHolder.isCarSessionActive || (lastPhoneGpsFixMs > 0L && nowMs - lastPhoneGpsFixMs < 30_000L))) {
+                            return
+                        }
+
                         if (location.hasBearing() && (location.speed > 0.5f || isNavigating)) {
                             runOnUiThread {
                                 mapView.mapOrientation = -location.bearing
                             }
                         }
-                        val speedKmH = (location.speed * 3.6f).toInt().coerceAtLeast(0)
-                        val bearingVal = if (location.hasBearing()) location.bearing else 0f
+                        val speedKmH = if (location.hasSpeed()) {
+                            if (location.speed < 0.4f) 0 else Math.round(location.speed * 3.6f).coerceAtLeast(0)
+                        } else {
+                            0
+                        }
+                        val bearingVal = if (location.hasBearing() && (location.speed > 0.5f || speedKmH >= 3)) location.bearing else -1f
                         val altVal = if (location.hasAltitude()) location.altitude else null
                         val geoLoc = GeoPoint(location.latitude, location.longitude)
 
@@ -2520,7 +2534,7 @@ class MapActivity : AppCompatActivity() {
                             geoLoc,
                             bearingVal,
                             speedKmH,
-                            altVal ?: 0.0
+                            altVal ?: Double.NaN
                         )
 
                         SpeedLimitHelper.getSpeedLimit(location.latitude, location.longitude) { speedLimit ->
@@ -2551,7 +2565,12 @@ class MapActivity : AppCompatActivity() {
                         }
 
                         runOnUiThread {
-                            updatePhoneTelemetryHud(geoLoc, bearingVal, speedKmH, altVal)
+                            updatePhoneTelemetryHud(
+                                geoLoc,
+                                MapStateHolder.lastBearing,
+                                speedKmH,
+                                altVal ?: MapStateHolder.lastAltitude.takeIf { !it.isNaN() }
+                            )
                         }
                         val myGeo = GeoPoint(location.latitude, location.longitude)
 
@@ -4450,7 +4469,7 @@ class MapActivity : AppCompatActivity() {
             location = resumeLoc,
             bearing = MapStateHolder.lastBearing,
             speedKmH = if (isGpsEnabled) MapStateHolder.lastSpeedKmH else 0,
-            altitude = MapStateHolder.lastAltitude.takeIf { it != 0.0 }
+            altitude = MapStateHolder.lastAltitude.takeIf { !it.isNaN() }
         )
         MapStateHolder.isMapOpen = true
         MapStateHolder.isMapForeground = true

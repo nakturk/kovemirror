@@ -37,7 +37,7 @@ object MapStateHolder {
     @Volatile var lastLocation: GeoPoint? = null
     @Volatile var lastBearing: Float = 0f
     @Volatile var lastSpeedKmH: Int = 0
-    @Volatile var lastAltitude: Double = 0.0
+    @Volatile var lastAltitude: Double = Double.NaN
     @Volatile var currentCenter: GeoPoint? = null
     @Volatile var currentBearing: Float = 0f
     @Volatile var currentLayer: Int = 0
@@ -142,12 +142,18 @@ object MapStateHolder {
 
     fun updateLocation(location: GeoPoint, bearing: Float, speedKmH: Int, altitude: Double) {
         lastLocation = location
-        lastBearing = bearing
+        if (bearing >= 0f) {
+            lastBearing = bearing
+        }
         lastSpeedKmH = speedKmH
-        lastAltitude = altitude
+        if (!altitude.isNaN()) {
+            lastAltitude = altitude
+        }
+        val effectiveBearing = lastBearing
+        val effectiveAltitude = lastAltitude
         for (l in listeners) {
             try {
-                l.onLocationUpdated(location, bearing, speedKmH, altitude)
+                l.onLocationUpdated(location, effectiveBearing, speedKmH, effectiveAltitude)
             } catch (_: Exception) {}
         }
     }

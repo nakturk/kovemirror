@@ -503,7 +503,7 @@ class KovePresentation(
             tvHeadingValue.text = "$dir ${normalizedBearing.toInt()}°"
         }
 
-        if (altitude != 0.0) {
+        if (!altitude.isNaN()) {
             tvAltValue.text = "${altitude.toInt()} m"
         }
 
@@ -516,7 +516,8 @@ class KovePresentation(
         val now = System.currentTimeMillis()
         if (now - lastMetricsLogMs >= 5000L) {
             lastMetricsLogMs = now
-            DebugLogger.data("🏍️ [TFT Dashboard] Speed: ${speedKmH}km/h | Compass: $dir ${bearing.toInt()}° | Alt: ${altitude.toInt()}m | Pos: ${String.format(Locale.US, "%.5f, %.5f", location.latitude, location.longitude)}")
+            val altText = if (!altitude.isNaN()) "${altitude.toInt()}m" else "--m"
+            DebugLogger.data("🏍️ [TFT Dashboard] Speed: ${speedKmH}km/h | Compass: $dir ${bearing.toInt()}° | Alt: $altText | Pos: ${String.format(Locale.US, "%.5f, %.5f", location.latitude, location.longitude)}")
         }
 
         if (MapStateHolder.isNavigating) {
@@ -648,9 +649,13 @@ class KovePresentation(
     }
 
     override fun onLocationChanged(location: Location) {
-        val speedKmH = (location.speed * 3.6f).toInt()
-        val bearing = if (location.hasBearing()) location.bearing else 0f
-        val altitude = if (location.hasAltitude()) location.altitude else 0.0
+        val speedKmH = if (location.hasSpeed() && location.speed >= 0.4f) {
+            Math.round(location.speed * 3.6f).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val bearing = if (location.hasBearing()) location.bearing else -1f
+        val altitude = if (location.hasAltitude()) location.altitude else Double.NaN
         val geoPoint = GeoPoint(location.latitude, location.longitude)
 
         MapStateHolder.updateLocation(geoPoint, bearing, speedKmH, altitude)
