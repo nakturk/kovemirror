@@ -135,10 +135,9 @@ class CarRoutesFavoritesScreen(
                             val willBeVisible = !route.visible
                             MapStateHolder.toggleRouteVisibility(carContext, route.id)
                             if (willBeVisible && route.points.isNotEmpty() && !MapStateHolder.isNavigating) {
-                                MapStateHolder.updateCamera(
+                                renderer?.focusPoint(
                                     route.points[route.points.size / 2],
-                                    13.0,
-                                    0f
+                                    13.0
                                 )
                             }
                             CarToast.makeText(

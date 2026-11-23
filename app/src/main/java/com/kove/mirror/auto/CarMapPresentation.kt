@@ -81,6 +81,7 @@ class CarMapPresentation(
 
     private var myLocationOverlay: MyLocationNewOverlay? = null
     private var isFollowing = true
+    private var hasManualCarPan = false
     private var lastVisibleArea: Rect? = null
     private var scrollAccumX = 0f
     private var scrollAccumY = 0f
@@ -245,9 +246,6 @@ class CarMapPresentation(
             setPersonAnchor(0.5f, 0.5f)
             setDirectionAnchor(0.5f, 0.5f)
             enableMyLocation()
-            if (isFollowing) {
-                enableFollowLocation()
-            }
         }
         mapView.overlays.add(myLocationOverlay)
     }
@@ -371,14 +369,35 @@ class CarMapPresentation(
         mainHandler.post {
             if (!::mapView.isInitialized) return@post
             isFollowing = true
-            myLocationOverlay?.enableFollowLocation()
+            hasManualCarPan = false
+            scrollAccumX = 0f
+            scrollAccumY = 0f
+            mapView.controller.stopAnimation(false)
             val loc = MapStateHolder.lastLocation ?: MapStateHolder.currentCenter
             if (loc != null) {
-                mapView.controller.animateTo(loc)
                 if (mapView.zoomLevelDouble < 15.0) {
                     mapView.controller.setZoom(16.0)
                 }
+                mapView.setExpectedCenter(loc)
+                mapView.invalidate()
             }
+        }
+    }
+
+    fun focusPoint(center: GeoPoint, zoom: Double) {
+        mainHandler.post {
+            if (!::mapView.isInitialized) return@post
+            isFollowing = false
+            hasManualCarPan = true
+            scrollAccumX = 0f
+            scrollAccumY = 0f
+            myLocationOverlay?.disableFollowLocation()
+            mapView.controller.stopAnimation(false)
+            mapView.controller.setZoom(zoom.coerceIn(3.0, 20.0))
+            mapView.setExpectedCenter(center)
+            mapView.invalidate()
+            MapStateHolder.currentCenter = center
+            MapStateHolder.currentZoom = mapView.zoomLevelDouble
         }
     }
 
@@ -409,10 +428,18 @@ class CarMapPresentation(
         mainHandler.post {
             if (!::mapView.isInitialized || mapView.width <= 0 || mapView.height <= 0) return@post
             isFollowing = false
+            hasManualCarPan = true
             myLocationOverlay?.disableFollowLocation()
+            mapView.controller.stopAnimation(false)
 
-            scrollAccumX += distanceX
-            scrollAccumY += distanceY
+            val rad = Math.toRadians(-mapView.mapOrientation.toDouble())
+            val cosA = cos(rad)
+            val sinA = sin(rad)
+            val unrotDx = (distanceX * cosA - distanceY * sinA).toFloat()
+            val unrotDy = (distanceX * sinA + distanceY * cosA).toFloat()
+
+            scrollAccumX += unrotDx
+            scrollAccumY += unrotDy
             val dx = scrollAccumX.roundToInt()
             val dy = scrollAccumY.roundToInt()
             if (dx == 0 && dy == 0) return@post
@@ -420,9 +447,10 @@ class CarMapPresentation(
             scrollAccumX -= dx
             scrollAccumY -= dy
 
-            val cx = mapView.width / 2
-            val cy = mapView.height / 2
-            val newCenter = mapView.projection.fromPixels(cx + dx, cy + dy)
+            val proj = mapView.projection
+            val cx = proj.screenCenterX
+            val cy = proj.screenCenterY
+            val newCenter = proj.fromPixels(cx + dx, cy + dy)
             mapView.setExpectedCenter(newCenter)
             mapView.invalidate()
             MapStateHolder.currentCenter = GeoPoint(newCenter.latitude, newCenter.longitude)
@@ -474,17 +502,8 @@ class CarMapPresentation(
     }
 
     override fun onCameraChanged(center: GeoPoint, zoom: Double, bearing: Float) {
-        mainHandler.post {
-            if (!::mapView.isInitialized) return@post
-            if (!MapStateHolder.isNavigating && !isFollowing) {
-                mapView.controller.setZoom(zoom.coerceIn(3.0, 20.0))
-                mapView.controller.setCenter(center)
-                if (bearing != 0f) {
-                    mapView.mapOrientation = bearing
-                }
-                mapView.invalidate()
-            }
-        }
+        // Android Auto manages its own camera independently via GPS follow, car gestures,
+        // recenterOnLocation(), and focusPoint() so phone screen rotations/scrolls never hijack it.
     }
 
     override fun onRoutesChanged(routes: List<MapStateHolder.SharedRoute>) {
@@ -553,7 +572,7 @@ class CarMapPresentation(
 
             if (isNavigating && route != null && route.geometryPoints.isNotEmpty()) {
                 isFollowing = true
-                myLocationOverlay?.enableFollowLocation()
+                hasManualCarPan = false
 
                 navigationPolyline = Polyline().apply {
                     setPoints(route.geometryPoints)
@@ -587,10 +606,11 @@ class CarMapPresentation(
             updateTelemetryHud(location, bearing, speedKmH, altitude)
 
             if (isFollowing) {
-                mapView.controller.setCenter(location)
+                mapView.setExpectedCenter(location)
                 if (bearing > 0f && (speedKmH > 2 || MapStateHolder.isNavigating)) {
                     mapView.mapOrientation = -bearing
                 }
+                mapView.invalidate()
             }
 
             if (MapStateHolder.isNavigating) {

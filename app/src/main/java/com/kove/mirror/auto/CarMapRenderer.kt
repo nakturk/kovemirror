@@ -66,6 +66,10 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
         presentation?.cycleMapLayer()
     }
 
+    fun focusPoint(center: GeoPoint, zoom: Double) {
+        presentation?.focusPoint(center, zoom)
+    }
+
     // ─── SurfaceCallback ───────────────────────────────────────
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
