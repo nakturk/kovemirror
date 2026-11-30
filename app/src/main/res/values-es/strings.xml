@@ -405,4 +405,6 @@
     <string name="label_tft_settings_title">📺 Margen de Pantalla TFT Moto</string>
     <string name="label_tft_settings_desc">Ajuste las barras negras superior e inferior</string>
     <string name="btn_save_settings">💾 Guardar y Aplicar</string>
+    <string name="external_location_resolving">🔍 Resolviendo ubicación…</string>
+    <string name="external_location_not_found">⚠️ No se pudo resolver la ubicación compartida</string>
 </resources>

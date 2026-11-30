@@ -404,4 +404,6 @@
     <string name="label_tft_settings_title">📺 TFT Kadran Çerçeve Ayarları</string>
     <string name="label_tft_settings_desc">Üst ve alt siyah bar marjlarını düzenleyin</string>
     <string name="btn_save_settings">💾 Kaydet &amp; Uygula</string>
+    <string name="external_location_resolving">🔍 Konum çözümleniyor…</string>
+    <string name="external_location_not_found">⚠️ Paylaşılan konum çözümlenemedi</string>
 </resources>

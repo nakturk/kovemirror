@@ -69,6 +69,7 @@ class MapActivity : AppCompatActivity() {
         private const val REQ_LOCATION_PERM = 201
         private const val REQ_MAP_FILE_PICK = 202
         private const val REQ_POI_FILE_PICK = 203
+        private const val EXTRA_EXTERNAL_INTENT_HANDLED = "com.kove.mirror.EXTRA_EXTERNAL_INTENT_HANDLED"
 
         private const val LAYER_MAPS = 0
         private const val LAYER_TOPO = 1
@@ -110,6 +111,9 @@ class MapActivity : AppCompatActivity() {
     // ─── Long Press Navigation ──────────────────────────────────
     private var selectedDestination: GeoPoint? = null
     private var destinationMarker: Marker? = null
+    private var previewDestination: GeoPoint? = null
+    private var previewDestinationLabel: String? = null
+    private var previewDestinationMarker: Marker? = null
     private var navigationPolyline: Polyline? = null
     private var isNavigating = false
     private var isRecalculatingRoute = false
@@ -347,6 +351,8 @@ class MapActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashHandler.init(this)
+        DebugLogger.ensureInitialized(this)
         super.onCreate(savedInstanceState)
 
         try {
@@ -414,6 +420,16 @@ class MapActivity : AppCompatActivity() {
             speedKmH = MapStateHolder.lastSpeedKmH,
             altitude = MapStateHolder.lastAltitude.takeIf { !it.isNaN() }
         )
+
+        handleExternalIntent(intent, isColdLaunch = true)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            handleExternalIntent(intent, isColdLaunch = false)
+        }
     }
 
     // ─── Map Setup ──────────────────────────────────────────────
@@ -587,7 +603,7 @@ class MapActivity : AppCompatActivity() {
                         route.geometryPoints.map { LatLng(it.latitude, it.longitude) }
                     )
                 }
-                selectedDestination?.let {
+                (previewDestination ?: selectedDestination)?.let {
                     map3d?.setDestination(LatLng(it.latitude, it.longitude))
                 }
                 sync2dCameraTo3d()
@@ -642,7 +658,7 @@ class MapActivity : AppCompatActivity() {
             currentNavigationRoute?.let { route ->
                 map3d?.setNavigationRoute(route.geometryPoints.map { LatLng(it.latitude, it.longitude) })
             }
-            selectedDestination?.let {
+            (previewDestination ?: selectedDestination)?.let {
                 map3d?.setDestination(LatLng(it.latitude, it.longitude))
             }
             sync2dCameraTo3d()
@@ -848,24 +864,31 @@ class MapActivity : AppCompatActivity() {
             mapView.overlays.add(destinationMarker)
         }
         destinationMarker?.position = point
-        if (labelName != null) {
-            destinationMarker?.title = labelName
-        }
+        destinationMarker?.title = labelName ?: getString(R.string.nav_destination_selected)
         mapView.invalidate()
         map3d?.setDestination(LatLng(point.latitude, point.longitude))
 
+        populateDestinationCard(point, labelName)
+        if (currentLayer == LAYER_3D) {
+            maplibreMap?.animateCamera(CameraUpdateFactory.newLatLng(LatLng(point.latitude, point.longitude)))
+        } else {
+            mapView.controller.animateTo(point)
+        }
+    }
+
+    private fun populateDestinationCard(point: GeoPoint, labelName: String? = null) {
         val destCard = findViewById<LinearLayout>(R.id.destCard)
         val tvCoords = findViewById<TextView>(R.id.tvDestCoords)
         val tvDist = findViewById<TextView>(R.id.tvDestDist)
 
-        if (labelName != null) {
+        if (!labelName.isNullOrBlank()) {
             tvCoords.text = labelName
         } else {
             tvCoords.text = String.format(Locale.US, "%.5f, %.5f", point.latitude, point.longitude)
         }
 
-        val myLoc = locationOverlay?.myLocation
-        if (myLoc != null && myLoc.latitude != 0.0 && myLoc.longitude != 0.0) {
+        val myLoc = locationOverlay?.myLocation ?: MapStateHolder.lastLocation
+        if (myLoc != null && (myLoc.latitude != 0.0 || myLoc.longitude != 0.0)) {
             val distMeters = myLoc.distanceToAsDouble(point)
             val distKm = distMeters / 1000.0
             tvDist.text = String.format(Locale.getDefault(), "Approx: %.1f km", distKm)
@@ -874,14 +897,32 @@ class MapActivity : AppCompatActivity() {
         }
 
         destCard.visibility = View.VISIBLE
-        if (currentLayer == LAYER_3D) {
-            maplibreMap?.animateCamera(CameraUpdateFactory.newLatLng(LatLng(point.latitude, point.longitude)))
-        } else {
-            mapView.controller.animateTo(point)
-        }
+    }
+
+    private fun clearPreviewDestinationMarker() {
+        previewDestinationMarker?.let { mapView.overlays.remove(it) }
+        previewDestinationMarker = null
     }
 
     private fun cancelDestinationSelection() {
+        if (isNavigating && previewDestination != null) {
+            clearPreviewDestinationMarker()
+            previewDestination = null
+            previewDestinationLabel = null
+            map3d?.setDestination(selectedDestination?.let { LatLng(it.latitude, it.longitude) })
+            findViewById<LinearLayout>(R.id.destCard).visibility = View.GONE
+            if (currentLayer == LAYER_3D) {
+                follow3d = true
+            } else if (isGpsEnabled) {
+                locationOverlay?.enableFollowLocation()
+            }
+            mapView.invalidate()
+            return
+        }
+
+        clearPreviewDestinationMarker()
+        previewDestination = null
+        previewDestinationLabel = null
         selectedDestination = null
         destinationMarker?.let { mapView.overlays.remove(it) }
         destinationMarker = null
@@ -893,7 +934,7 @@ class MapActivity : AppCompatActivity() {
     // ─── Start / Stop Navigation ────────────────────────────────
 
     private fun startNavigation() {
-        val dest = selectedDestination ?: return
+        val targetDest = previewDestination ?: selectedDestination ?: return
         if (!hasLocationPermission()) {
             requestLocationPermission()
             return
@@ -908,6 +949,16 @@ class MapActivity : AppCompatActivity() {
             Toast.makeText(this, getString(R.string.map_waiting_gps), Toast.LENGTH_SHORT).show()
             return
         }
+
+        if (previewDestination != null) {
+            val promotedLabel = previewDestinationLabel
+            clearPreviewDestinationMarker()
+            previewDestination = null
+            previewDestinationLabel = null
+            selectDestinationPoint(targetDest, promotedLabel)
+        }
+
+        val dest = selectedDestination ?: return
 
         // Hide dest card, show turn banner
         findViewById<LinearLayout>(R.id.destCard).visibility = View.GONE
@@ -1006,6 +1057,9 @@ class MapActivity : AppCompatActivity() {
         isRecalculatingRoute = false
         currentNavigationRoute = null
         selectedDestination = null
+        previewDestination = null
+        previewDestinationLabel = null
+        clearPreviewDestinationMarker()
 
         publishToStateHolder {
             MapStateHolder.isNavigating = false
@@ -2290,8 +2344,9 @@ class MapActivity : AppCompatActivity() {
     // ─── Favorites & Geocoding ─────────────────────────────────
 
     private fun saveCurrentDestinationAsFavorite() {
-        val dest = selectedDestination ?: return
-        val defaultName = destinationMarker?.title?.takeIf { it != getString(R.string.nav_destination_selected) }
+        val dest = previewDestination ?: selectedDestination ?: return
+        val defaultName = previewDestinationLabel?.takeIf { it.isNotBlank() }
+            ?: destinationMarker?.title?.takeIf { it != getString(R.string.nav_destination_selected) }
             ?: String.format(Locale.US, "Location (%.4f, %.4f)", dest.latitude, dest.longitude)
 
         val input = EditText(this).apply {
@@ -3352,10 +3407,10 @@ class MapActivity : AppCompatActivity() {
 
     // ─── Import with Style Selection ────────────────────────────
 
-    private fun showStyleDialogThenImport(uri: Uri) {
-        val fileName = getFileNameFromUri(uri) ?: ""
+    private fun showStyleDialogThenImport(uri: Uri, displayNameOverride: String? = null) {
+        val fileName = displayNameOverride ?: getFileNameFromUri(uri) ?: ""
         val ext = fileName.substringAfterLast('.', "").lowercase()
-        if (ext.isNotEmpty() && ext !in listOf("gpx", "kml", "kmz", "xml")) {
+        if (displayNameOverride == null && ext.isNotEmpty() && ext !in listOf("gpx", "kml", "kmz", "xml")) {
             Toast.makeText(this, getString(R.string.map_import_unsupported_format, ext), Toast.LENGTH_LONG).show()
             return
         }
@@ -3367,7 +3422,7 @@ class MapActivity : AppCompatActivity() {
             initialColor = defaultColor,
             initialWidth = 5f
         ) { color, width, showArrows, arrowColor, showDistance, intervalKm ->
-            importRoute(uri, color, width, showArrows, arrowColor, showDistance, intervalKm)
+            importRoute(uri, color, width, showArrows, arrowColor, showDistance, intervalKm, displayNameOverride)
         }
         dialog.show()
     }
@@ -3379,10 +3434,13 @@ class MapActivity : AppCompatActivity() {
         showArrows: Boolean = true,
         arrowColor: Int = color,
         showDistance: Boolean = true,
-        intervalKm: Int = 5
+        intervalKm: Int = 5,
+        displayNameOverride: String? = null
     ) {
         val scaleFactor = getSharedPreferences("kove_map_prefs", MODE_PRIVATE).getFloat("map_tiles_scale_factor", 1.0f)
-        val fileName = getFileNameFromUri(uri)?.ifEmpty { "Imported Route" } ?: "Imported Route"
+        val fileName = displayNameOverride?.ifEmpty { "Imported Route" }
+            ?: getFileNameFromUri(uri)?.ifEmpty { "Imported Route" }
+            ?: "Imported Route"
 
         Thread({
             try {
@@ -4144,7 +4202,9 @@ class MapActivity : AppCompatActivity() {
     private val handlebarKeyListener: (HandlebarKey) -> Boolean = { key ->
         when (key) {
             HandlebarKey.ESC -> {
-                if (isNavigating) {
+                if (previewDestination != null && findViewById<LinearLayout>(R.id.destCard).visibility == View.VISIBLE) {
+                    cancelDestinationSelection()
+                } else if (isNavigating) {
                     stopNavigation()
                 } else if (findViewById<LinearLayout>(R.id.destCard).visibility == View.VISIBLE) {
                     cancelDestinationSelection()
@@ -4451,6 +4511,186 @@ class MapActivity : AppCompatActivity() {
         val hour = totalMinutes / 60
         val minute = totalMinutes % 60
         return String.format(Locale.US, "%02d:%02d", hour, minute)
+    }
+
+    // ─── External Intent Handling (GPX/KML/KMZ, geo:, Map Links) ──
+
+    private fun handleExternalIntent(intent: Intent?, isColdLaunch: Boolean) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_EXTERNAL_INTENT_HANDLED, false)) return
+
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND) return
+
+        intent.putExtra(EXTRA_EXTERNAL_INTENT_HANDLED, true)
+        DebugLogger.info("📥 External intent received: action=$action type=${intent.type} data=${intent.data}")
+
+        when (action) {
+            Intent.ACTION_VIEW -> {
+                val data = intent.data ?: return
+                when (data.scheme?.lowercase()) {
+                    "geo", "http", "https" -> handleExternalLocationInput(data.toString())
+                    "content", "file" -> handleExternalRouteFileUri(data, isColdLaunch)
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                }
+                if (streamUri != null) {
+                    handleExternalRouteFileUri(streamUri, isColdLaunch)
+                    return
+                }
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (!sharedText.isNullOrBlank()) {
+                    handleExternalLocationInput(sharedText)
+                }
+            }
+        }
+    }
+
+    private fun handleExternalRouteFileUri(uri: Uri, isColdLaunch: Boolean) {
+        Thread({
+            val cached = RouteImportHelper.copyAndValidateExternalUri(this, uri)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (cached == null) {
+                    val rawName = RouteImportHelper.getFileName(this, uri)
+                    val extLabel = rawName.substringAfterLast('.', "")
+                        .takeIf { it.isNotBlank() && it != rawName }
+                        ?: (contentResolver.getType(uri) ?: "unknown")
+                    Toast.makeText(
+                        this,
+                        getString(R.string.map_import_unsupported_format, extLabel),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    if (isColdLaunch && isTaskRoot) {
+                        finish()
+                    }
+                    return@runOnUiThread
+                }
+                showStyleDialogThenImport(Uri.fromFile(cached.file), displayNameOverride = cached.displayName)
+            }
+        }, "KoveMirror-ExternalFile").start()
+    }
+
+    private fun handleExternalLocationInput(rawInput: String) {
+        if (LocationLinkParser.mightNeedNetworkResolution(rawInput)) {
+            Toast.makeText(this, getString(R.string.external_location_resolving), Toast.LENGTH_SHORT).show()
+        }
+
+        Thread({
+            val parsed = LocationLinkParser.parseIntentInput(rawInput, resolveShortLinks = true)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when (parsed) {
+                    is ParsedLocationInput.Coordinates -> {
+                        showExternalDestination(
+                            GeoPoint(parsed.latitude, parsed.longitude),
+                            parsed.label
+                        )
+                    }
+                    is ParsedLocationInput.QueryOnly -> {
+                        GeocoderHelper.searchAddress(parsed.query) { results ->
+                            if (isFinishing || isDestroyed) return@searchAddress
+                            val first = results.firstOrNull()
+                            if (first != null) {
+                                showExternalDestination(
+                                    GeoPoint(first.latitude, first.longitude),
+                                    first.name.ifBlank { parsed.query }
+                                )
+                            } else {
+                                Toast.makeText(
+                                    this,
+                                    getString(R.string.external_location_not_found),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }
+                    ParsedLocationInput.Unsupported -> {
+                        Toast.makeText(
+                            this,
+                            getString(R.string.external_location_not_found),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }, "KoveMirror-ExternalLocation").start()
+    }
+
+    private fun centerCameraOnDestination(point: GeoPoint, minZoom: Double = 15.5) {
+        val targetZoom = maxOf(mapView.zoomLevelDouble, minZoom)
+        if (currentLayer == LAYER_3D) {
+            maplibreMap?.animateCamera(
+                CameraUpdateFactory.newLatLngZoom(LatLng(point.latitude, point.longitude), targetZoom)
+            )
+        } else {
+            mapView.controller.setZoom(targetZoom)
+            mapView.controller.setCenter(point)
+        }
+    }
+
+    private fun showExternalDestination(point: GeoPoint, labelName: String?) {
+        val cleanLabel = labelName?.trim()?.takeIf { it.isNotEmpty() }
+
+        if (currentLayer == LAYER_3D) {
+            follow3d = false
+        } else {
+            locationOverlay?.disableFollowLocation()
+        }
+
+        if (!isNavigating) {
+            clearPreviewDestinationMarker()
+            previewDestination = null
+            previewDestinationLabel = null
+
+            selectDestinationPoint(point, cleanLabel)
+            centerCameraOnDestination(point)
+
+            if (cleanLabel == null) {
+                GeocoderHelper.reverseGeocode(point.latitude, point.longitude) { address ->
+                    if (!isFinishing && !isDestroyed && address.isNotEmpty() && selectedDestination == point) {
+                        findViewById<TextView>(R.id.tvDestCoords)?.text = address
+                        val title = address.split(",").firstOrNull()?.trim() ?: address
+                        destinationMarker?.title = title
+                    }
+                }
+            }
+        } else {
+            // Active navigation is running: preview the incoming destination without cancelling it
+            previewDestination = point
+            previewDestinationLabel = cleanLabel
+
+            if (previewDestinationMarker == null) {
+                previewDestinationMarker = Marker(mapView).apply {
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                }
+                mapView.overlays.add(previewDestinationMarker)
+            }
+            previewDestinationMarker?.position = point
+            previewDestinationMarker?.title = cleanLabel ?: getString(R.string.nav_destination_selected)
+            mapView.invalidate()
+            map3d?.setDestination(LatLng(point.latitude, point.longitude))
+
+            populateDestinationCard(point, cleanLabel)
+            centerCameraOnDestination(point)
+
+            if (cleanLabel == null) {
+                GeocoderHelper.reverseGeocode(point.latitude, point.longitude) { address ->
+                    if (!isFinishing && !isDestroyed && address.isNotEmpty() && previewDestination == point) {
+                        findViewById<TextView>(R.id.tvDestCoords)?.text = address
+                        val title = address.split(",").firstOrNull()?.trim() ?: address
+                        previewDestinationLabel = title
+                        previewDestinationMarker?.title = title
+                    }
+                }
+            }
+        }
     }
 
     // ─── Lifecycle ──────────────────────────────────────────────

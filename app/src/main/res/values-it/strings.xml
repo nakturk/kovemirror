@@ -406,4 +406,6 @@
     <string name="label_tft_settings_title">📺 Bordo Display TFT Moto</string>
     <string name="label_tft_settings_desc">Regola i margini neri superiore e inferiore</string>
     <string name="btn_save_settings">💾 Salva e Applica</string>
+    <string name="external_location_resolving">🔍 Risoluzione posizione…</string>
+    <string name="external_location_not_found">⚠️ Impossibile risolvere la posizione condivisa</string>
 </resources>

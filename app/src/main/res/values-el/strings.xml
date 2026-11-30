@@ -405,4 +405,6 @@
     <string name="label_tft_settings_title">📺 Περιθώρια Οθόνης TFT Μοτοσυκλέτας</string>
     <string name="label_tft_settings_desc">Ρυθμίστε τα μαύρα περιθώρια πάνω και κάτω</string>
     <string name="btn_save_settings">💾 Αποθήκευση &amp; Εφαρμογή</string>
+    <string name="external_location_resolving">🔍 Ανάλυση τοποθεσίας…</string>
+    <string name="external_location_not_found">⚠️ Δεν ήταν δυνατή η ανάλυση της τοποθεσίας</string>
 </resources>

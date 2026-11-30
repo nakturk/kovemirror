@@ -11,8 +11,11 @@ object CrashHandler : Thread.UncaughtExceptionHandler {
 
     fun init(context: Context) {
         cacheDir = context.applicationContext.cacheDir
-        defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler(this)
+        val current = Thread.getDefaultUncaughtExceptionHandler()
+        if (current !== this) {
+            defaultHandler = current
+            Thread.setDefaultUncaughtExceptionHandler(this)
+        }
     }
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {

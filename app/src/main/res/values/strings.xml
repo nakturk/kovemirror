@@ -405,4 +405,6 @@
     <string name="label_tft_settings_title">📺 TFT Display Padding</string>
     <string name="label_tft_settings_desc">Adjust top &amp; bottom black bar margins for motorcycle TFT</string>
     <string name="btn_save_settings">💾 Save &amp; Apply</string>
+    <string name="external_location_resolving">🔍 Resolving location…</string>
+    <string name="external_location_not_found">⚠️ Could not resolve shared location</string>
 </resources>

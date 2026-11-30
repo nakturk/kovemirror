@@ -5,7 +5,11 @@ import android.net.Uri
 import org.osmdroid.util.GeoPoint
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
+import java.nio.charset.StandardCharsets
 import java.util.zip.ZipInputStream
 
 /**
@@ -13,10 +17,22 @@ import java.util.zip.ZipInputStream
  */
 object RouteImportHelper {
 
+    enum class RouteFileFormat { GPX, KML, KMZ }
+
+    data class CachedExternalRouteFile(
+        val file: File,
+        val displayName: String,
+        val format: RouteFileFormat
+    )
+
     data class ParsedRoute(
         val name: String,
         val points: List<GeoPoint>
     )
+
+    private const val EXTERNAL_CACHE_DIR = "external_imports"
+    private const val MAX_EXTERNAL_FILE_BYTES = 50L * 1024L * 1024L
+    private const val CACHE_TTL_MS = 10L * 60L * 1000L
 
     /**
      * Parses full KML/KMZ documents with styles, POIs, colors, and descriptions.
@@ -31,10 +47,14 @@ object RouteImportHelper {
             else -> {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     val bytes = stream.readBytes()
-                    val text = String(bytes).trim()
-                    if (text.contains("<kml", ignoreCase = true)) {
-                        KmlParser.parseKml(bytes.inputStream())
-                    } else null
+                    if (isZipMagic(bytes) && zipContainsKml(bytes.inputStream())) {
+                        KmlParser.parseKmz(bytes.inputStream(), context)
+                    } else {
+                        val text = String(bytes, StandardCharsets.UTF_8).trim()
+                        if (text.contains("<kml", ignoreCase = true)) {
+                            KmlParser.parseKml(bytes.inputStream())
+                        } else null
+                    }
                 }
             }
         }
@@ -61,7 +81,15 @@ object RouteImportHelper {
             else -> {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     val bytes = stream.readBytes()
-                    val text = String(bytes).trim()
+                    if (isZipMagic(bytes) && zipContainsKml(bytes.inputStream())) {
+                        val doc = KmlParser.parseKmz(bytes.inputStream(), context)
+                        return@use doc.placemarks.mapNotNull { pm ->
+                            if (pm.points.isNotEmpty()) {
+                                ParsedRoute(name = pm.name.ifEmpty { "KML Track" }, points = pm.points)
+                            } else null
+                        }
+                    }
+                    val text = String(bytes, StandardCharsets.UTF_8).trim()
                     when {
                         text.contains("<gpx", ignoreCase = true) -> parseGpx(bytes.inputStream())
                         text.contains("<kml", ignoreCase = true) -> {
@@ -73,6 +101,148 @@ object RouteImportHelper {
                         else -> emptyList()
                     }
                 } ?: emptyList()
+            }
+        }
+    }
+
+    /**
+     * Copies an external content:// or file:// URI to app cache while temporary URI permissions
+     * are active, validates that it is a real GPX/KML/KMZ file, and returns metadata.
+     */
+    fun copyAndValidateExternalUri(context: Context, uri: Uri): CachedExternalRouteFile? {
+        val cacheDir = File(context.cacheDir, EXTERNAL_CACHE_DIR).apply { mkdirs() }
+        cleanupOldExternalCache(cacheDir)
+
+        val displayName = getFileName(context, uri).takeIf { it.isNotBlank() && it != "unknown" }
+            ?: "Imported Route"
+        val tempFile = File(cacheDir, "ext_${System.currentTimeMillis()}.tmp")
+
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: return null
+            var totalBytes = 0L
+            input.use { ins ->
+                FileOutputStream(tempFile).use { fos ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val read = ins.read(buffer)
+                        if (read < 0) break
+                        totalBytes += read
+                        if (totalBytes > MAX_EXTERNAL_FILE_BYTES) {
+                            throw IllegalStateException("External file exceeds size limit")
+                        }
+                        fos.write(buffer, 0, read)
+                    }
+                }
+            }
+
+            if (totalBytes == 0L) {
+                tempFile.delete()
+                return null
+            }
+
+            val format = detectFormatFromFile(tempFile, displayName)
+            if (format == null) {
+                tempFile.delete()
+                return null
+            }
+
+            val ext = when (format) {
+                RouteFileFormat.GPX -> "gpx"
+                RouteFileFormat.KML -> "kml"
+                RouteFileFormat.KMZ -> "kmz"
+            }
+            val finalFile = File(cacheDir, "ext_${System.currentTimeMillis()}.$ext")
+            if (!tempFile.renameTo(finalFile)) {
+                tempFile.copyTo(finalFile, overwrite = true)
+                tempFile.delete()
+            }
+
+            return CachedExternalRouteFile(
+                file = finalFile,
+                displayName = displayName,
+                format = format
+            )
+        } catch (e: Exception) {
+            DebugLogger.warning("⚠️ Failed to cache/validate external URI $uri: ${e.message}")
+            tempFile.delete()
+            return null
+        }
+    }
+
+    fun detectFormatFromFile(file: File, displayName: String): RouteFileFormat? {
+        val header = ByteArray(8192)
+        val headerLen = try {
+            FileInputStream(file).use { it.read(header) }
+        } catch (_: Exception) {
+            return null
+        }
+        if (headerLen <= 0) return null
+        val headerSlice = if (headerLen == header.size) header else header.copyOf(headerLen)
+
+        if (isZipMagic(headerSlice)) {
+            return try {
+                FileInputStream(file).use { fis ->
+                    if (zipContainsKml(fis)) RouteFileFormat.KMZ else null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        // Check up to 64KB of text for <gpx or <kml tags (handles large comments/headers)
+        val snippet = ByteArray(minOf(file.length(), 65536L).toInt())
+        val snippetLen = try {
+            FileInputStream(file).use { it.read(snippet) }
+        } catch (_: Exception) {
+            headerLen
+        }
+        val text = String(snippet, 0, snippetLen.coerceAtLeast(0), StandardCharsets.UTF_8)
+        if (text.contains("<gpx", ignoreCase = true)) return RouteFileFormat.GPX
+        if (text.contains("<kml", ignoreCase = true)) return RouteFileFormat.KML
+
+        // Reject obvious binary files (NUL byte in header) even if filename has a route extension
+        if (headerSlice.any { it == 0.toByte() }) {
+            return null
+        }
+
+        return when (displayName.substringAfterLast('.', "").lowercase()) {
+            "gpx" -> if (text.contains("<xml", ignoreCase = true) || text.contains("<")) RouteFileFormat.GPX else null
+            "kml" -> if (text.contains("<xml", ignoreCase = true) || text.contains("<")) RouteFileFormat.KML else null
+            else -> null
+        }
+    }
+
+    private fun isZipMagic(bytes: ByteArray): Boolean {
+        return bytes.size >= 4 &&
+            bytes[0] == 0x50.toByte() &&
+            bytes[1] == 0x4B.toByte() &&
+            (bytes[2] == 0x03.toByte() || bytes[2] == 0x05.toByte())
+    }
+
+    private fun zipContainsKml(input: InputStream): Boolean {
+        return try {
+            ZipInputStream(input).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory && entry.name.endsWith(".kml", ignoreCase = true)) {
+                        return true
+                    }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                }
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun cleanupOldExternalCache(cacheDir: File) {
+        val now = System.currentTimeMillis()
+        val files = cacheDir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
+        files.forEachIndexed { index, f ->
+            if (index >= 5 || (now - f.lastModified()) > CACHE_TTL_MS) {
+                f.delete()
             }
         }
     }
@@ -260,7 +430,7 @@ object RouteImportHelper {
 
     // ─── Utility ────────────────────────────────────────────────
 
-    private fun getFileName(context: Context, uri: Uri): String {
+    fun getFileName(context: Context, uri: Uri): String {
         // Try to get display name from content resolver
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)

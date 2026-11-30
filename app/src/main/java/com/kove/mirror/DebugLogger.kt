@@ -30,6 +30,15 @@ object DebugLogger {
         appContext = context.applicationContext
     }
 
+    fun ensureInitialized(context: Context) {
+        if (appContext == null) {
+            setContext(context)
+        }
+        if (logFile == null) {
+            initFile(context.getExternalFilesDir(null))
+        }
+    }
+
     private fun checkLogFileSize(file: File) {
         try {
             if (file.length() > MAX_LOG_FILE_SIZE_BYTES) {

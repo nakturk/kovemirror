@@ -405,4 +405,6 @@
     <string name="label_tft_settings_title">📺 Marges d\'affichage TFT</string>
     <string name="label_tft_settings_desc">Ajuster les bandes noires haut &amp; bas pour l\'écran TFT moto</string>
     <string name="btn_save_settings">💾 Enregistrer &amp; Appliquer</string>
+    <string name="external_location_resolving">🔍 Résolution de la position…</string>
+    <string name="external_location_not_found">⚠️ Impossible de résoudre la position partagée</string>
 </resources>
