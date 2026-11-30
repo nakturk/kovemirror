@@ -6,12 +6,14 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
@@ -51,6 +53,7 @@ class HandlebarOverlayService : Service() {
     private val autoHideRunnable = Runnable { hideMenu() }
     private val allModes = HandlebarActionMode.entries.toList()
     private val menuItemViews = mutableListOf<TextView>()
+    private var lastAccessibilityWarnMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -304,9 +307,32 @@ class HandlebarOverlayService : Service() {
 
     // ─── Action Executor ────────────────────────────────────────
 
-    private fun executeAction(mode: HandlebarActionMode, key: HandlebarKey) {
-        val svc = KoveAccessibilityService.instance
+    private fun dispatchMediaKey(keyCode: Int) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+    }
 
+    private fun adjustSystemVolume(direction: Int) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.adjustVolume(direction, AudioManager.FLAG_SHOW_UI)
+    }
+
+    private fun requireAccessibilityService(): KoveAccessibilityService? {
+        val svc = KoveAccessibilityService.instance
+        if (svc != null) return svc
+        DebugLogger.warning("⚠️ Accessibility Service not running - cannot dispatch gesture action")
+        val now = System.currentTimeMillis()
+        if (now - lastAccessibilityWarnMs >= 4000L) {
+            lastAccessibilityWarnMs = now
+            mainHandler.post {
+                Toast.makeText(this, getString(R.string.toast_enable_accessibility), Toast.LENGTH_LONG).show()
+            }
+        }
+        return null
+    }
+
+    private fun executeAction(mode: HandlebarActionMode, key: HandlebarKey) {
         when (mode) {
             HandlebarActionMode.MY_LOCATION -> {
                 DebugLogger.info("🎮 Action: Get back to my location")
@@ -324,11 +350,11 @@ class HandlebarOverlayService : Service() {
                 when (key) {
                     HandlebarKey.UP -> {
                         DebugLogger.info("🎮 Action: Zoom In")
-                        svc?.performZoom(zoomIn = true)
+                        requireAccessibilityService()?.performZoom(zoomIn = true)
                     }
                     HandlebarKey.DOWN -> {
                         DebugLogger.info("🎮 Action: Zoom Out")
-                        svc?.performZoom(zoomIn = false)
+                        requireAccessibilityService()?.performZoom(zoomIn = false)
                     }
                     HandlebarKey.ENTER -> {
                         val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
@@ -341,11 +367,11 @@ class HandlebarOverlayService : Service() {
                 when (key) {
                     HandlebarKey.UP -> {
                         DebugLogger.info("🎮 Action: Pan Up")
-                        svc?.performPan("up")
+                        requireAccessibilityService()?.performPan("up")
                     }
                     HandlebarKey.DOWN -> {
                         DebugLogger.info("🎮 Action: Pan Down")
-                        svc?.performPan("down")
+                        requireAccessibilityService()?.performPan("down")
                     }
                     HandlebarKey.ENTER -> {
                         val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
@@ -358,11 +384,11 @@ class HandlebarOverlayService : Service() {
                 when (key) {
                     HandlebarKey.UP -> {
                         DebugLogger.info("🎮 Action: Pan Left")
-                        svc?.performPan("left")
+                        requireAccessibilityService()?.performPan("left")
                     }
                     HandlebarKey.DOWN -> {
                         DebugLogger.info("🎮 Action: Pan Right")
-                        svc?.performPan("right")
+                        requireAccessibilityService()?.performPan("right")
                     }
                     HandlebarKey.ENTER -> {
                         val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
@@ -375,15 +401,15 @@ class HandlebarOverlayService : Service() {
                 when (key) {
                     HandlebarKey.UP -> {
                         DebugLogger.info("🎮 Action: Next Track")
-                        svc?.performMediaNext()
+                        dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
                     }
                     HandlebarKey.DOWN -> {
                         DebugLogger.info("🎮 Action: Previous Track")
-                        svc?.performMediaPrevious()
+                        dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                     }
                     HandlebarKey.ENTER -> {
                         DebugLogger.info("🎮 Action: Play/Pause Toggle")
-                        svc?.performMediaPlayPause()
+                        dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                     }
                     else -> {}
                 }
@@ -392,15 +418,15 @@ class HandlebarOverlayService : Service() {
                 when (key) {
                     HandlebarKey.UP -> {
                         DebugLogger.info("🎮 Action: Volume Up")
-                        svc?.performVolumeUp()
+                        adjustSystemVolume(AudioManager.ADJUST_RAISE)
                     }
                     HandlebarKey.DOWN -> {
                         DebugLogger.info("🎮 Action: Volume Down")
-                        svc?.performVolumeDown()
+                        adjustSystemVolume(AudioManager.ADJUST_LOWER)
                     }
                     HandlebarKey.ENTER -> {
                         DebugLogger.info("🎮 Action: Play/Pause Toggle")
-                        svc?.performMediaPlayPause()
+                        dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                     }
                     else -> {}
                 }
@@ -408,28 +434,28 @@ class HandlebarOverlayService : Service() {
             HandlebarActionMode.PLAY -> {
                 if (key == HandlebarKey.ENTER) {
                     DebugLogger.info("🎮 Action: Media Play")
-                    svc?.performMediaPlay()
+                    dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
                 }
             }
             HandlebarActionMode.PAUSE -> {
                 if (key == HandlebarKey.ENTER) {
                     DebugLogger.info("🎮 Action: Media Pause")
-                    svc?.performMediaPause()
+                    dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
                 }
             }
             HandlebarActionMode.APP_SWITCH -> {
                 when (key) {
                     HandlebarKey.UP -> {
                         DebugLogger.info("🎮 Action: Next App")
-                        svc?.performAppSwitch(next = true)
+                        requireAccessibilityService()?.performAppSwitch(next = true)
                     }
                     HandlebarKey.DOWN -> {
                         DebugLogger.info("🎮 Action: Previous App")
-                        svc?.performAppSwitch(next = false)
+                        requireAccessibilityService()?.performAppSwitch(next = false)
                     }
                     HandlebarKey.ENTER -> {
                         DebugLogger.info("🎮 Action: App Switcher")
-                        svc?.performAppSwitch(next = true)
+                        requireAccessibilityService()?.performAppSwitch(next = true)
                     }
                     else -> {}
                 }

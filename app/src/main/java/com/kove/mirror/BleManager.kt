@@ -28,6 +28,8 @@ class BleManager(private val context: Context, private val logCallback: (String)
     @Volatile private var isStopping = false
     @Volatile private var reconnectAttempt = 0
     @Volatile private var targetMac: String? = null
+    @Volatile private var servicesDiscoveryStarted = false
+    private var mtuFallbackRunnable: Runnable? = null
 
     var onMirrorRequested: (() -> Unit)? = null
 
@@ -108,8 +110,28 @@ class BleManager(private val context: Context, private val logCallback: (String)
         }
     }
 
+    private fun cancelMtuFallback() {
+        mtuFallbackRunnable?.let { handler.removeCallbacks(it) }
+        mtuFallbackRunnable = null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startServiceDiscoveryOnce(gatt: BluetoothGatt) {
+        if (servicesDiscoveryStarted || isStopping || bluetoothGatt !== gatt) return
+        servicesDiscoveryStarted = true
+        cancelMtuFallback()
+        logCallback("🔍 Discovering BLE services...")
+        try {
+            gatt.discoverServices()
+        } catch (e: SecurityException) {
+            logCallback("❌ Permission error discovering services: ${e.message}")
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun cleanupGatt() {
+        cancelMtuFallback()
+        servicesDiscoveryStarted = false
         bluetoothGatt?.let { gatt ->
             try { gatt.disconnect() } catch (_: Exception) {}
             try { gatt.close() } catch (_: Exception) {}
@@ -129,6 +151,8 @@ class BleManager(private val context: Context, private val logCallback: (String)
 
     fun disconnect() {
         isStopping = true
+        cancelMtuFallback()
+        servicesDiscoveryStarted = false
         handler.removeCallbacks(reconnectRunnable)
         handler.removeCallbacks(heartbeatRunnable)
         handler.removeCallbacks(queueRunnable)
@@ -236,6 +260,8 @@ class BleManager(private val context: Context, private val logCallback: (String)
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 logCallback("🔴 Bluetooth connection error: status=$status, newState=$newState")
                 isConnected = false
+                cancelMtuFallback()
+                servicesDiscoveryStarted = false
                 handler.removeCallbacks(heartbeatRunnable)
                 try { gatt.close() } catch (_: Exception) {}
                 if (bluetoothGatt == gatt) {
@@ -247,6 +273,8 @@ class BleManager(private val context: Context, private val logCallback: (String)
             }
 
             if (newState == BluetoothProfile.STATE_CONNECTED) {
+                servicesDiscoveryStarted = false
+                cancelMtuFallback()
                 logCallback("🟢 Bluetooth connected, requesting MTU (512)...")
                 val requested = try {
                     gatt.requestMtu(512)
@@ -257,16 +285,23 @@ class BleManager(private val context: Context, private val logCallback: (String)
                     logCallback("⚠️ Error requesting MTU: ${e.message}")
                     false
                 }
-                if (!requested) {
-                    logCallback("⚠️ MTU request could not be initiated, discovering services directly...")
-                    try {
-                        gatt.discoverServices()
-                    } catch (e: SecurityException) {
-                        logCallback("❌ Permission error discovering services: ${e.message}")
+                if (requested) {
+                    val fallback = Runnable {
+                        if (!servicesDiscoveryStarted && !isStopping && bluetoothGatt === gatt) {
+                            logCallback("⚠️ BLE MTU callback timed out, discovering services directly...")
+                            startServiceDiscoveryOnce(gatt)
+                        }
                     }
+                    mtuFallbackRunnable = fallback
+                    handler.postDelayed(fallback, 2500L)
+                } else {
+                    logCallback("⚠️ MTU request could not be initiated, discovering services directly...")
+                    startServiceDiscoveryOnce(gatt)
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 isConnected = false
+                cancelMtuFallback()
+                servicesDiscoveryStarted = false
                 logCallback("🔴 Bluetooth connection lost (GATT disconnected)")
                 handler.removeCallbacks(heartbeatRunnable)
                 try { gatt.close() } catch (_: Exception) {}
@@ -284,12 +319,7 @@ class BleManager(private val context: Context, private val logCallback: (String)
             } else {
                 logCallback("⚠️ BLE MTU negotiation failed: status=$status, current MTU: $mtu")
             }
-            logCallback("🔍 Discovering BLE services...")
-            try {
-                gatt.discoverServices()
-            } catch (e: SecurityException) {
-                logCallback("❌ Permission error discovering services: ${e.message}")
-            }
+            startServiceDiscoveryOnce(gatt)
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
@@ -347,8 +377,22 @@ class BleManager(private val context: Context, private val logCallback: (String)
             }
         }
 
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            handleCharacteristicData(value)
+        }
+
+        @Deprecated("Deprecated in Java")
+        @Suppress("DEPRECATION")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-            val data = characteristic.value
+            val data = characteristic.value ?: return
+            handleCharacteristicData(data)
+        }
+
+        private fun handleCharacteristicData(data: ByteArray) {
             val text = String(data)
             logCallback("📥 TFT -> BLE: $text")
             

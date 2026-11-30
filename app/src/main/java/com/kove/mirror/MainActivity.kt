@@ -645,6 +645,15 @@ private fun showTftPaddingDialog() {
 }
 
     private fun startControlOnly() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            DebugLogger.warning(getString(R.string.log_bt_permissions_denied))
+            Toast.makeText(this, getString(R.string.log_bt_permissions_denied), Toast.LENGTH_LONG).show()
+            checkBluetoothPermissions()
+            return
+        }
+
         // Check overlay permission
         if (!Settings.canDrawOverlays(this)) {
             AlertDialog.Builder(this)
@@ -659,9 +668,10 @@ private fun showTftPaddingDialog() {
             return
         }
 
-        // Warn if accessibility not enabled (but allow anyway)
+        // Warn if accessibility not enabled (but allow anyway so Media/Volume/MyLocation still work)
         if (!KoveAccessibilityService.isEnabled(this)) {
             DebugLogger.warning("⚠️ Accessibility Service not enabled - gesture actions (zoom/pan) will not work")
+            Toast.makeText(this, getString(R.string.toast_enable_accessibility), Toast.LENGTH_LONG).show()
         }
 
         isStreaming = true
