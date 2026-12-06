@@ -522,6 +522,19 @@ class CarMapPresentation(
         }
     }
 
+    fun panByDirection(direction: String) {
+        mainHandler.post {
+            if (!::mapView.isInitialized || mapView.width <= 0 || mapView.height <= 0) return@post
+            val stepPx = (minOf(mapView.width, mapView.height) * 0.22f).coerceIn(80f, 220f)
+            when (direction) {
+                "up" -> scrollMap(0f, -stepPx)
+                "down" -> scrollMap(0f, stepPx)
+                "left" -> scrollMap(-stepPx, 0f)
+                "right" -> scrollMap(stepPx, 0f)
+            }
+        }
+    }
+
     fun scaleMap(scaleFactor: Float) {
         mainHandler.post {
             if (!::mapView.isInitialized) return@post

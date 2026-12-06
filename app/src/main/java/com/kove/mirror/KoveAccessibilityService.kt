@@ -28,9 +28,15 @@ class KoveAccessibilityService : AccessibilityService() {
 
         fun isRunning(): Boolean = instance != null
 
-        fun isEnabled(context: Context): Boolean {
-            if (instance != null) return true
+        fun isEnabledInSettings(context: Context): Boolean {
             return try {
+                val accessibilityEnabled = android.provider.Settings.Secure.getInt(
+                    context.contentResolver,
+                    android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
+                    0
+                )
+                if (accessibilityEnabled != 1) return false
+
                 val expectedComponent = android.content.ComponentName(context, KoveAccessibilityService::class.java)
                 val enabledServices = android.provider.Settings.Secure.getString(
                     context.contentResolver,
@@ -50,6 +56,8 @@ class KoveAccessibilityService : AccessibilityService() {
                 false
             }
         }
+
+        fun isEnabled(context: Context): Boolean = isRunning()
 
         // Screen dimensions (updated on config change or dynamically per gesture)
         @Volatile private var screenWidth = 1080
@@ -100,6 +108,12 @@ class KoveAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         DebugLogger.warning("♿ KoveAccessibilityService interrupted")
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        instance = null
+        DebugLogger.warning("♿ KoveAccessibilityService unbound")
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {

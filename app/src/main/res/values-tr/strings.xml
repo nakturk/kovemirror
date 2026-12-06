@@ -297,12 +297,15 @@
     <string name="btn_overlay_granted">✅ Overlay İzni OK</string>
     <string name="btn_accessibility_permission">⚠️ Erişilebilirlik Aç</string>
     <string name="btn_accessibility_granted">✅ Erişilebilirlik OK</string>
+    <string name="btn_accessibility_restart">⚠️ Erişilebilirliği Yenile</string>
     <string name="permission_required_title">İzin Gerekli</string>
     <string name="overlay_permission_required_msg">Gidon kumanda menüsünü diğer uygulamaların üzerinde gösterebilmek için \"Diğer uygulamaların üzerinde göster\" izni gereklidir.</string>
     <string name="btn_grant_permission">İzin Ver</string>
     <string name="toast_enable_accessibility">Lütfen Erişilebilirlik ayarlarında \"KoveMirror Gidon Kumandası\"nı etkinleştirin</string>
+    <string name="toast_restart_accessibility">Erişilebilirlik ayarlarda açık görünüyor ancak sistem bağlanmamış. Lütfen Erişilebilirlik ayarlarında \"KoveMirror Gidon Kumandası\"nı kapatıp tekrar açın.</string>
 
     <!-- Accessibility Service -->
+    <string name="accessibility_service_label">KoveMirror Gidon Kumandası</string>
     <string name="accessibility_service_description">KoveMirror Gidon Kontrolörü, motosiklet gidon tuşlarınızın telefonunuzdaki uygulamaları (yakınlaştırma, kaydırma, medya kontrolleri, ses, uygulama değiştirme) kontrol etmesini sağlar.</string>
 
     <!-- Handlebar Mode Names -->

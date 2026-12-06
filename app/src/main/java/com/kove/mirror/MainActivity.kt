@@ -351,12 +351,19 @@ class MainActivity : AppCompatActivity() {
             }
 
             // Accessibility service
-            if (KoveAccessibilityService.isEnabled(this)) {
-                binding.btnAccessibilityPermission.setBackgroundColor(Color.parseColor("#2E7D32"))
-                binding.btnAccessibilityPermission.text = getString(R.string.btn_accessibility_granted)
-            } else {
-                binding.btnAccessibilityPermission.setBackgroundColor(Color.parseColor("#FF6F00"))
-                binding.btnAccessibilityPermission.text = getString(R.string.btn_accessibility_permission)
+            when {
+                KoveAccessibilityService.isRunning() -> {
+                    binding.btnAccessibilityPermission.setBackgroundColor(Color.parseColor("#2E7D32"))
+                    binding.btnAccessibilityPermission.text = getString(R.string.btn_accessibility_granted)
+                }
+                KoveAccessibilityService.isEnabledInSettings(this) -> {
+                    binding.btnAccessibilityPermission.setBackgroundColor(Color.parseColor("#E65100"))
+                    binding.btnAccessibilityPermission.text = getString(R.string.btn_accessibility_restart)
+                }
+                else -> {
+                    binding.btnAccessibilityPermission.setBackgroundColor(Color.parseColor("#FF6F00"))
+                    binding.btnAccessibilityPermission.text = getString(R.string.btn_accessibility_permission)
+                }
             }
         }
     }
@@ -668,10 +675,15 @@ private fun showTftPaddingDialog() {
             return
         }
 
-        // Warn if accessibility not enabled (but allow anyway so Media/Volume/MyLocation still work)
-        if (!KoveAccessibilityService.isEnabled(this)) {
-            DebugLogger.warning("⚠️ Accessibility Service not enabled - gesture actions (zoom/pan) will not work")
-            Toast.makeText(this, getString(R.string.toast_enable_accessibility), Toast.LENGTH_LONG).show()
+        // Warn if accessibility not actually bound/running (Direct map controls for MapActivity/AA/TFT still work)
+        if (!KoveAccessibilityService.isRunning()) {
+            if (KoveAccessibilityService.isEnabledInSettings(this)) {
+                DebugLogger.warning("⚠️ Accessibility Service enabled in settings but not bound/running - toggle OFF/ON in Accessibility settings")
+                Toast.makeText(this, getString(R.string.toast_restart_accessibility), Toast.LENGTH_LONG).show()
+            } else {
+                DebugLogger.warning("⚠️ Accessibility Service not enabled - gesture actions for 3rd-party apps will not work")
+                Toast.makeText(this, getString(R.string.toast_enable_accessibility), Toast.LENGTH_LONG).show()
+            }
         }
 
         isStreaming = true

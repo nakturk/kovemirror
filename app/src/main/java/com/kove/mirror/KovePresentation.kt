@@ -63,6 +63,62 @@ class KovePresentation(
 
     private var lastKnownSegmentIndex = 0
 
+    private val directMapController = object : MapStateHolder.DirectMapController {
+        override fun zoomIn(): Boolean {
+            mainHandler.post {
+                if (!::mapView.isInitialized) return@post
+                mapView.controller.zoomIn()
+                MapStateHolder.currentZoom = mapView.zoomLevelDouble
+            }
+            return true
+        }
+
+        override fun zoomOut(): Boolean {
+            mainHandler.post {
+                if (!::mapView.isInitialized) return@post
+                mapView.controller.zoomOut()
+                MapStateHolder.currentZoom = mapView.zoomLevelDouble
+            }
+            return true
+        }
+
+        override fun pan(direction: String): Boolean {
+            mainHandler.post {
+                if (!::mapView.isInitialized || mapView.width <= 0 || mapView.height <= 0) return@post
+                myLocationOverlay?.disableFollowLocation()
+                val stepPx = (minOf(mapView.width, mapView.height) * 0.22f).coerceIn(80f, 220f).toInt()
+                val dx = when (direction) {
+                    "left" -> -stepPx
+                    "right" -> stepPx
+                    else -> 0
+                }
+                val dy = when (direction) {
+                    "up" -> -stepPx
+                    "down" -> stepPx
+                    else -> 0
+                }
+                val proj = mapView.projection
+                val newCenter = proj.fromPixels(proj.screenCenterX + dx, proj.screenCenterY + dy)
+                mapView.controller.animateTo(newCenter)
+            }
+            return true
+        }
+
+        override fun recenter(): Boolean {
+            mainHandler.post {
+                if (!::mapView.isInitialized) return@post
+                myLocationOverlay?.enableFollowLocation()
+                val loc = MapStateHolder.lastLocation ?: MapStateHolder.currentCenter
+                if (loc != null) {
+                    mapView.controller.animateTo(loc)
+                }
+            }
+            return true
+        }
+
+        override fun toggle3dOrLayer(): Boolean = false
+    }
+
     // Tile sources (matching MapActivity)
     private val openTopoTileSource = XYTileSource(
         "OpenTopoMap",
@@ -198,6 +254,7 @@ class KovePresentation(
         syncStateFromHolder()
 
         MapStateHolder.addListener(this)
+        MapStateHolder.tftMapController = directMapController
         DebugLogger.info("🏍️ KovePresentation created for TFT display (margins: top=${topDp}dp, bottom=${bottomDp}dp)")
     }
 
@@ -676,6 +733,9 @@ class KovePresentation(
     }
 
     override fun onStop() {
+        if (MapStateHolder.tftMapController === directMapController) {
+            MapStateHolder.tftMapController = null
+        }
         MapStateHolder.removeListener(this)
         try {
             myLocationOverlay?.disableMyLocation()

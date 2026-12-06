@@ -1398,6 +1398,47 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
+    private fun performPan(direction: String) {
+        if (currentLayer == LAYER_3D) {
+            val map = maplibreMap ?: return
+            val w = mapView3d.width
+            val h = mapView3d.height
+            if (w <= 0 || h <= 0) return
+            val stepPx = (minOf(w, h) * 0.20f).coerceIn(80f, 220f)
+            val dx = when (direction) {
+                "left" -> -stepPx
+                "right" -> stepPx
+                else -> 0f
+            }
+            val dy = when (direction) {
+                "up" -> -stepPx
+                "down" -> stepPx
+                else -> 0f
+            }
+            val target = map.projection.fromScreenLocation(android.graphics.PointF(w / 2f + dx, h / 2f + dy))
+            map.animateCamera(CameraUpdateFactory.newLatLng(target), 150)
+        } else {
+            val w = mapView.width
+            val h = mapView.height
+            if (w <= 0 || h <= 0) return
+            locationOverlay?.disableFollowLocation()
+            val stepPx = (minOf(w, h) * 0.20f).coerceIn(80f, 220f).toInt()
+            val dx = when (direction) {
+                "left" -> -stepPx
+                "right" -> stepPx
+                else -> 0
+            }
+            val dy = when (direction) {
+                "up" -> -stepPx
+                "down" -> stepPx
+                else -> 0
+            }
+            val proj = mapView.projection
+            val newCenter = proj.fromPixels(proj.screenCenterX + dx, proj.screenCenterY + dy)
+            mapView.controller.animateTo(newCenter)
+        }
+    }
+
     // ─── Buttons Setup ──────────────────────────────────────────
 
     private fun setupButtons() {
@@ -4183,6 +4224,36 @@ class MapActivity : AppCompatActivity() {
 
     // ─── Motorcycle Handlebar Buttons ────────────────────────────
 
+    private val directMapController = object : MapStateHolder.DirectMapController {
+        override fun zoomIn(): Boolean {
+            runOnUiThread { performZoomIn() }
+            return true
+        }
+
+        override fun zoomOut(): Boolean {
+            runOnUiThread { performZoomOut() }
+            return true
+        }
+
+        override fun pan(direction: String): Boolean {
+            runOnUiThread { performPan(direction) }
+            return true
+        }
+
+        override fun recenter(): Boolean {
+            runOnUiThread { centerOnMyLocation() }
+            return true
+        }
+
+        override fun toggle3dOrLayer(): Boolean {
+            runOnUiThread {
+                if (currentLayer == LAYER_3D) switchLayer(layerBefore3d)
+                else switchLayer(LAYER_3D)
+            }
+            return true
+        }
+    }
+
     private val handlebarActionReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             when (intent?.action) {
@@ -4766,6 +4837,7 @@ class MapActivity : AppCompatActivity() {
             mapView3d.onResume()
             isMap3dResumed = true
         }
+        MapStateHolder.phoneMapController = directMapController
         HandlebarKeyManager.addListener(handlebarKeyListener)
         val filter = android.content.IntentFilter().apply {
             addAction("com.kove.mirror.ACTION_MY_LOCATION")
@@ -4785,6 +4857,9 @@ class MapActivity : AppCompatActivity() {
         MirrorService.removeStateListener(mirrorStateListener)
         MapStateHolder.removeListener(externalStateListener)
         try { unregisterReceiver(handlebarActionReceiver) } catch (_: Exception) {}
+        if (MapStateHolder.phoneMapController === directMapController) {
+            MapStateHolder.phoneMapController = null
+        }
         HandlebarKeyManager.removeListener(handlebarKeyListener)
         if (currentLayer == LAYER_3D) {
             sync3dCameraTo2d()

@@ -24,6 +24,18 @@ object MapStateHolder {
         val distanceIntervalKm: Int = 5
     )
 
+    interface DirectMapController {
+        fun zoomIn(): Boolean
+        fun zoomOut(): Boolean
+        fun pan(direction: String): Boolean
+        fun recenter(): Boolean
+        fun toggle3dOrLayer(): Boolean
+    }
+
+    @Volatile var carMapController: DirectMapController? = null
+    @Volatile var phoneMapController: DirectMapController? = null
+    @Volatile var tftMapController: DirectMapController? = null
+
     @Volatile var isMapOpen: Boolean = false
     @Volatile var isMapForeground: Boolean = false
     @Volatile var isCarSessionActive: Boolean = false

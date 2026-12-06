@@ -310,12 +310,15 @@
     <string name="btn_overlay_granted">✅ Overlay OK</string>
     <string name="btn_accessibility_permission">⚠️ Enable Accessibility</string>
     <string name="btn_accessibility_granted">✅ Accessibility OK</string>
+    <string name="btn_accessibility_restart">⚠️ Restart Accessibility</string>
     <string name="permission_required_title">Permission Required</string>
     <string name="overlay_permission_required_msg">Overlay permission is required to display the handlebar mode menu on top of other apps. Please grant "Draw over other apps" permission.</string>
     <string name="btn_grant_permission">Grant Permission</string>
     <string name="toast_enable_accessibility">Please enable "KoveMirror Handlebar Controller" in the Accessibility settings</string>
+    <string name="toast_restart_accessibility">Accessibility is enabled in settings but not bound. Please toggle \"KoveMirror Handlebar Controller\" OFF and ON in Accessibility settings.</string>
 
     <!-- Accessibility Service -->
+    <string name="accessibility_service_label">KoveMirror Handlebar Controller</string>
     <string name="accessibility_service_description">KoveMirror Handlebar Controller allows your motorcycle handlebar buttons to control apps on your phone (zoom, pan, media controls, volume, app switching).</string>
 
     <!-- Handlebar Mode Names -->

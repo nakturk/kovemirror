@@ -79,12 +79,48 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
         }
     }
 
+    private val directMapController = object : MapStateHolder.DirectMapController {
+        override fun zoomIn(): Boolean {
+            val p = presentation ?: return false
+            p.zoomIn()
+            return true
+        }
+
+        override fun zoomOut(): Boolean {
+            val p = presentation ?: return false
+            p.zoomOut()
+            return true
+        }
+
+        override fun pan(direction: String): Boolean {
+            val p = presentation ?: return false
+            p.panByDirection(direction)
+            return true
+        }
+
+        override fun recenter(): Boolean {
+            val p = presentation ?: return false
+            p.recenterOnLocation()
+            return true
+        }
+
+        override fun toggle3dOrLayer(): Boolean {
+            val p = presentation ?: return false
+            p.cycleMapLayer()
+            return true
+        }
+    }
+
     fun zoomIn() {
         presentation?.zoomIn()
     }
 
     fun zoomOut() {
         presentation?.zoomOut()
+    }
+
+    fun pan(direction: String) {
+        presentation?.panByDirection(direction)
     }
 
     fun recenterOnLocation() {
@@ -131,6 +167,7 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
                     show()
                     lastVisibleArea?.let { updateVisibleArea(it) }
                 }
+                MapStateHolder.carMapController = directMapController
             } catch (e: Exception) {
                 DebugLogger.error("❌ [Android Auto] Failed to create VirtualDisplay: ${e.message}")
             }
@@ -167,6 +204,9 @@ class CarMapRenderer(private val carContext: CarContext) : SurfaceCallback, Loca
     }
 
     private fun releaseDisplayAndPresentation() {
+        if (MapStateHolder.carMapController === directMapController) {
+            MapStateHolder.carMapController = null
+        }
         try {
             presentation?.dismiss()
         } catch (_: Exception) {}

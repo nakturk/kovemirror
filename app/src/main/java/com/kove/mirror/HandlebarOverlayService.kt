@@ -318,15 +318,51 @@ class HandlebarOverlayService : Service() {
         am.adjustVolume(direction, AudioManager.FLAG_SHOW_UI)
     }
 
+    private fun dispatchDirectMapAction(
+        actionName: String,
+        action: (MapStateHolder.DirectMapController) -> Boolean
+    ): Boolean {
+        var handled = false
+        MapStateHolder.carMapController?.let { controller ->
+            if (action(controller)) {
+                DebugLogger.info("🚗 [Android Auto] Handlebar $actionName")
+                handled = true
+            }
+        }
+        MapStateHolder.tftMapController?.let { controller ->
+            if (action(controller)) {
+                DebugLogger.info("🏍️ [TFT Presentation] Handlebar $actionName")
+                handled = true
+            }
+        }
+        MapStateHolder.phoneMapController?.let { controller ->
+            if (action(controller)) {
+                DebugLogger.info("🗺️ [MapActivity] Handlebar $actionName")
+                handled = true
+            }
+        }
+        return handled
+    }
+
     private fun requireAccessibilityService(): KoveAccessibilityService? {
         val svc = KoveAccessibilityService.instance
         if (svc != null) return svc
-        DebugLogger.warning("⚠️ Accessibility Service not running - cannot dispatch gesture action")
+        val enabledInSettings = KoveAccessibilityService.isEnabledInSettings(this)
+        if (enabledInSettings) {
+            DebugLogger.warning("⚠️ Accessibility Service enabled in settings but NOT bound/running - toggle OFF/ON in Accessibility settings")
+        } else {
+            DebugLogger.warning("⚠️ Accessibility Service not running - cannot dispatch gesture action")
+        }
         val now = System.currentTimeMillis()
         if (now - lastAccessibilityWarnMs >= 4000L) {
             lastAccessibilityWarnMs = now
+            val msgRes = if (enabledInSettings) {
+                R.string.toast_restart_accessibility
+            } else {
+                R.string.toast_enable_accessibility
+            }
             mainHandler.post {
-                Toast.makeText(this, getString(R.string.toast_enable_accessibility), Toast.LENGTH_LONG).show()
+                Toast.makeText(this, getString(msgRes), Toast.LENGTH_LONG).show()
             }
         }
         return null
@@ -337,28 +373,38 @@ class HandlebarOverlayService : Service() {
             HandlebarActionMode.MY_LOCATION -> {
                 DebugLogger.info("🎮 Action: Get back to my location")
                 Toast.makeText(this, getString(R.string.toast_my_location), Toast.LENGTH_SHORT).show()
-                val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
-                sendBroadcast(intent)
+                if (!dispatchDirectMapAction("Recenter") { it.recenter() }) {
+                    val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
+                    sendBroadcast(intent)
+                }
             }
             HandlebarActionMode.TOGGLE_3D -> {
                 DebugLogger.info("🎮 Action: Toggle 3D / 2D Map")
                 Toast.makeText(this, getString(R.string.handlebar_mode_toggle_3d), Toast.LENGTH_SHORT).show()
-                val intent = Intent("com.kove.mirror.ACTION_TOGGLE_3D").setPackage(packageName)
-                sendBroadcast(intent)
+                if (!dispatchDirectMapAction("Toggle 3D/Layer") { it.toggle3dOrLayer() }) {
+                    val intent = Intent("com.kove.mirror.ACTION_TOGGLE_3D").setPackage(packageName)
+                    sendBroadcast(intent)
+                }
             }
             HandlebarActionMode.ZOOM -> {
                 when (key) {
                     HandlebarKey.UP -> {
                         DebugLogger.info("🎮 Action: Zoom In")
-                        requireAccessibilityService()?.performZoom(zoomIn = true)
+                        if (!dispatchDirectMapAction("Zoom In") { it.zoomIn() }) {
+                            requireAccessibilityService()?.performZoom(zoomIn = true)
+                        }
                     }
                     HandlebarKey.DOWN -> {
                         DebugLogger.info("🎮 Action: Zoom Out")
-                        requireAccessibilityService()?.performZoom(zoomIn = false)
+                        if (!dispatchDirectMapAction("Zoom Out") { it.zoomOut() }) {
+                            requireAccessibilityService()?.performZoom(zoomIn = false)
+                        }
                     }
                     HandlebarKey.ENTER -> {
-                        val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
-                        sendBroadcast(intent)
+                        if (!dispatchDirectMapAction("Recenter") { it.recenter() }) {
+                            val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
+                            sendBroadcast(intent)
+                        }
                     }
                     else -> {}
                 }
@@ -367,15 +413,21 @@ class HandlebarOverlayService : Service() {
                 when (key) {
                     HandlebarKey.UP -> {
                         DebugLogger.info("🎮 Action: Pan Up")
-                        requireAccessibilityService()?.performPan("up")
+                        if (!dispatchDirectMapAction("Pan Up") { it.pan("up") }) {
+                            requireAccessibilityService()?.performPan("up")
+                        }
                     }
                     HandlebarKey.DOWN -> {
                         DebugLogger.info("🎮 Action: Pan Down")
-                        requireAccessibilityService()?.performPan("down")
+                        if (!dispatchDirectMapAction("Pan Down") { it.pan("down") }) {
+                            requireAccessibilityService()?.performPan("down")
+                        }
                     }
                     HandlebarKey.ENTER -> {
-                        val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
-                        sendBroadcast(intent)
+                        if (!dispatchDirectMapAction("Recenter") { it.recenter() }) {
+                            val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
+                            sendBroadcast(intent)
+                        }
                     }
                     else -> {}
                 }
@@ -384,15 +436,21 @@ class HandlebarOverlayService : Service() {
                 when (key) {
                     HandlebarKey.UP -> {
                         DebugLogger.info("🎮 Action: Pan Left")
-                        requireAccessibilityService()?.performPan("left")
+                        if (!dispatchDirectMapAction("Pan Left") { it.pan("left") }) {
+                            requireAccessibilityService()?.performPan("left")
+                        }
                     }
                     HandlebarKey.DOWN -> {
                         DebugLogger.info("🎮 Action: Pan Right")
-                        requireAccessibilityService()?.performPan("right")
+                        if (!dispatchDirectMapAction("Pan Right") { it.pan("right") }) {
+                            requireAccessibilityService()?.performPan("right")
+                        }
                     }
                     HandlebarKey.ENTER -> {
-                        val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
-                        sendBroadcast(intent)
+                        if (!dispatchDirectMapAction("Recenter") { it.recenter() }) {
+                            val intent = Intent("com.kove.mirror.ACTION_MY_LOCATION").setPackage(packageName)
+                            sendBroadcast(intent)
+                        }
                     }
                     else -> {}
                 }
