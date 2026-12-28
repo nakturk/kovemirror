@@ -132,6 +132,8 @@ Projeyi Android Studio'da açıp `Build -> Make Project` diyerek ya da komut sat
 
 KoveMirror'ın projeye ait özgün kaynak kodu [Apache Lisansı, sürüm 2.0 (Apache-2.0)](LICENSE) altında lisanslanmıştır. Üçüncü taraf kütüphaneleri ve içerikleri kendi lisans koşullarına tabidir.
 
+Apache-2.0 lisansının 4(d) maddesi uyarınca KoveMirror kodunu içeren ve dağıtılan türev çalışmalarda [NOTICE](NOTICE) dosyasındaki ilgili atıf bilgileri korunmalıdır. KoveMirror'ın özgün geliştiricisi: Huseyin Nakturk ([nakturk](https://github.com/nakturk)).
+
 ## Test Edilen Cihazlar
 - **2024 Kove 800X Pro:** Sorunsuz çalışıyor.
 - **2026 Kove Modelleri:** Gelişmiş güvenlik ve strict heartbeat protokolleriyle başarılı şekilde test edildi.
@@ -267,6 +269,8 @@ Open the project in Android Studio and select `Build -> Make Project`, or build 
 ## License
 
 KoveMirror's original project source code is licensed under the [Apache License, Version 2.0 (Apache-2.0)](LICENSE). Third-party libraries and materials remain subject to their respective licenses.
+
+Under Section 4(d) of the Apache-2.0 license, distributed derivative works incorporating KoveMirror code must preserve the applicable attribution notices in the [NOTICE](NOTICE) file. Original KoveMirror developer: Huseyin Nakturk ([nakturk](https://github.com/nakturk)).
 
 ## Tested Devices
 - **2024 Kove 800X Pro:** Fully compatible.
