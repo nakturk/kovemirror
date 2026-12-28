@@ -1,6 +1,6 @@
 # KoveMirror
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 # 🇹🇷 KoveMirror (Türkçe)
 
@@ -130,7 +130,7 @@ Projeyi Android Studio'da açıp `Build -> Make Project` diyerek ya da komut sat
 
 ## Lisans
 
-KoveMirror'ın projeye ait özgün kaynak kodu [GNU Genel Kamu Lisansı, sürüm 3 (GPL-3.0-only)](LICENSE) altında lisanslanmıştır. Üçüncü taraf kütüphaneleri ve içerikleri kendi lisans koşullarına tabidir.
+KoveMirror'ın projeye ait özgün kaynak kodu [Apache Lisansı, sürüm 2.0 (Apache-2.0)](LICENSE) altında lisanslanmıştır. Üçüncü taraf kütüphaneleri ve içerikleri kendi lisans koşullarına tabidir.
 
 ## Test Edilen Cihazlar
 - **2024 Kove 800X Pro:** Sorunsuz çalışıyor.
@@ -266,7 +266,7 @@ Open the project in Android Studio and select `Build -> Make Project`, or build 
 
 ## License
 
-KoveMirror's original project source code is licensed under the [GNU General Public License, version 3 (GPL-3.0-only)](LICENSE). Third-party libraries and materials remain subject to their respective licenses.
+KoveMirror's original project source code is licensed under the [Apache License, Version 2.0 (Apache-2.0)](LICENSE). Third-party libraries and materials remain subject to their respective licenses.
 
 ## Tested Devices
 - **2024 Kove 800X Pro:** Fully compatible.
